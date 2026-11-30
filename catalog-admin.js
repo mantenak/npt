@@ -142,26 +142,91 @@ function nationalCampgroundDetail(c, location){
  const miles=location==="outside"?" · "+esc(c.metadata.entrance_road_miles)+" road mi":"";
  return name+miles+booking;
 }
-function nationalCampgroundGaps(park){
- if(campgroundsLoadError)return "Lookup unavailable";
- const campgrounds=[...parkCampgrounds(park.id,"inside"),...parkCampgrounds(park.id,"outside")];
- const gaps=campgrounds.flatMap(c=>{
-  const fields=missing(c,"campgrounds");
-  if(!fields.length)return [];
-  const rowIndex=campgroundRowIndex[c.id];
-  const editFields=fields.map(([key,label])=>'<button class="npt-cat-gap" data-camp-edit="'+rowIndex+'" data-focus="'+esc(key)+'">'+esc(label)+'</button>');
-  return [nationalCampgroundDetail(c)+'<div>'+editFields.join(" ")+'</div>'];
- });
- return '<div title="Campgrounds with missing fields / campgrounds counted inside and outside the park">'+disclosure(gaps.length+" / "+campgrounds.length,gaps)+'</div>';
+let nationalCounts=new Map(), nationalDetails=new Map(), nationalCountsError="";
+const nationalDetailColumns={
+ park_attractions:["attractions","attraction"], inside:["inside_count","campground"],
+ outside:["outside_count","campground"], pending_boundary:["pending_boundary","awaiting boundary check"],
+ pending_distance:["pending_distance","awaiting road distance"], compact_gaps:["missing_count",""]
+};
+function nationalCountCell(park,key){
+ if(nationalCountsError)return "Lookup unavailable";
+ const row=nationalCounts.get(park.id);
+ if(!row)return "Lookup unavailable";
+ const [field,noun]=nationalDetailColumns[key];
+ const count=Number(row[field]);
+ const label=key==="compact_gaps"?count+" / "+(Number(row.inside_count)+Number(row.outside_count))
+  :count+" "+noun+(count!==1&&!key.startsWith("pending_")?"s":"");
+ const title=key==="compact_gaps"
+  ?' title="Campgrounds with missing fields / campgrounds counted inside and outside the park"':"";
+ const disclosure=count
+  ?'<details data-national-detail="'+key+'" data-park-id="'+esc(park.id)+'"'+title+'><summary>'+esc(label)+'</summary><div>Loading details…</div></details>'
+  :'<span'+title+'>'+esc(label)+'</span>';
+ const pending=key==="inside"?"pending_boundary":key==="outside"?"pending_distance":null;
+ return disclosure+(pending&&Number(row[pending])?nationalCountCell(park,pending):"");
+}
+function readNationalDetails(parkId,attractions){
+ const key=parkId+(attractions?":attractions":":campgrounds");
+ if(nationalDetails.has(key))return nationalDetails.get(key);
+ const cache=nationalDetails;
+ const read=(async()=>{
+  const table=attractions?"npt_attractions":"npt_campgrounds";
+  const fields=attractions?"id,name,official_url":"*";
+  const records=[];
+  for(let offset=0;;offset+=500){
+   const result=await db().from(table).select(fields).eq("park_id",parkId)
+    .order("name").order("id").range(offset,offset+499);
+   if(result.error)throw result.error;
+   records.push(...result.data);
+   if(result.data.length<500)break;
+  }
+  return attractions?records:records.filter(c=>c.name!=="Dump Station");
+ })().catch(error=>{cache.delete(key);throw error;});
+ cache.set(key,read);
+ return read;
+}
+async function openNationalDetails(panel){
+ if(!panel.open||panel.dataset.detailState)return;
+ panel.dataset.detailState="loading";
+ const output=panel.lastElementChild;
+ const key=panel.dataset.nationalDetail;
+ try{
+  const records=await readNationalDetails(panel.dataset.parkId,key==="park_attractions");
+  if(!panel.isConnected)return;
+  const isOutside=c=>["outside","outside park","nearby"].includes(String(setting(c)||"").toLowerCase());
+  const items=[];
+  for(const record of records){
+   if(key==="park_attractions"){items.push(linkedName(record));continue;}
+   const location=campLocation(record);
+   if(key===location||(location==="unknown"&&(key==="pending_distance"&&isOutside(record)||key==="pending_boundary"&&!isOutside(record)))){
+    items.push(nationalCampgroundDetail(record,location));
+   }
+   if(key==="compact_gaps"&&(location==="inside"||location==="outside")){
+    const fields=missing(record,"campgrounds");
+    if(!fields.length)continue;
+    const editFields=fields.map(([field,label])=>'<button class="npt-cat-gap" data-national-camp="'+esc(record.id)+'" data-field="'+esc(field)+'">'+esc(label)+'</button>');
+    items.push(nationalCampgroundDetail(record,location)+'<div>'+editFields.join(" ")+'</div>');
+   }
+  }
+  output.innerHTML=items.length?'<ul>'+items.map(item=>'<li>'+item+'</li>').join("")+'</ul>':"The catalog changed. Search again to reload the count.";
+  output.querySelectorAll("[data-national-camp]").forEach(button=>{button.onclick=()=>{
+   const record=records.find(c=>c.id===button.dataset.nationalCamp);
+   if(!record)return;
+   active="campgrounds";renderTabs();edit(record,button.dataset.field);
+  }});
+  panel.dataset.detailState="ready";
+ }catch{
+  output.textContent="Could not load details. Collapse and reopen to try again.";
+  delete panel.dataset.detailState;
+ }
 }
 function compactGaps(r,i){
- if(active==="national")return nationalCampgroundGaps(r);
  const items=missing(r).map(([key,label])=>'<button class="npt-cat-gap" data-edit="'+i+'" data-focus="'+esc(key)+'">'+esc(label)+'</button>');
  let total=missing(r,active,true).length;
  if(compactPark())return disclosure(items.length+"/"+total+" park fields",items);
  return disclosure(items.length+"/"+total,items);
 }
 function summaryCell(r,k,i){
+ if(active==="national"&&Object.hasOwn(nationalDetailColumns,k))return nationalCountCell(r,k);
  if(k==="linked_name")return linkedName(r,r.region||(active==="attractions"?parksById[r.park_id]?.region:""));
  if(k==="compact_gaps")return compactGaps(r,i);
  if(k==="park_attractions"||k==="inside"||k==="outside"){
@@ -169,11 +234,8 @@ function summaryCell(r,k,i){
   if(attractions?attractionError:campgroundsLoadError)return "Lookup unavailable";
   const records=attractions?(attractionsByPark[r.id]||[]):parkCampgrounds(r.id,k);
   const noun=attractions?"attraction":"campground";
-  const label=records.length||active==="national"?records.length+" "+noun+(records.length===1?"":"s"):"None recorded";
-  const confirmed=disclosure(label,records.map(c=>{
-   if(active==="national"&&!attractions)return nationalCampgroundDetail(c,k);
-   return linkedName(c)+(k==="outside"?" · "+esc(c.metadata.entrance_road_miles)+" road mi":"");
-  }));
+  const label=records.length?records.length+" "+noun+(records.length===1?"":"s"):"None recorded";
+  const confirmed=disclosure(label,records.map(c=>linkedName(c)+(k==="outside"?" · "+esc(c.metadata.entrance_road_miles)+" road mi":"")));
   if(attractions)return confirmed;
   const pending=(campgroundsByPark[r.id]||[]).filter(c=>{
    if(campLocation(c)!=="unknown")return false;
@@ -261,13 +323,19 @@ async function load(){
  let q=d.from(cfg.table).select("*",{count:"exact"}).order(cfg.search,{ascending:true}).range(page*100,page*100+99);
  if(cfg.filter)q=cfg.filter(q);
  if(search)q=q.ilike(cfg.search,"%"+search.replace(/[%_]/g,"")+"%");
- const r=await q;
+ const national=active==="national";
+ const [r,totals]=await Promise.all([q,national?d.rpc("npt_national_catalog_counts"):Promise.resolve(null)]);
  if(request!==loadId)return;
  if(r.error){status(r.error.message);$("#nptCatList").innerHTML="";return}
+ if(national){
+  nationalCounts=new Map((totals.data||[]).map(row=>[row.park_id,row]));
+  nationalCountsError=totals.error?.message||"";
+  nationalDetails=new Map();
+ }
  rows=r.data||[];count=r.count||0;
  const pageIds=rows.map(x=>x[cfg.pk]).filter(Boolean);
  campgroundsByPark={};campgroundRows=[];campgroundRowIndex={};campgroundsLoadError="";parksById={};parkLookupError="";campgroundsById={};campgroundLookupError="";
- if(parkTab()&&pageIds.length){
+ if(!national&&parkTab()&&pageIds.length){
   const readLinked=async(table,fields)=>{
    const data=[];
    for(let offset=0;request===loadId;offset+=500){
@@ -296,6 +364,7 @@ async function load(){
  Object.values(campgroundsById).forEach(c=>{c.label=[c.name,parksById[String(c.park_id)]?.name].filter(Boolean).join(" · ")||"Unnamed campground"});
  const table='<div class="npt-cat-table-wrap"><table class="npt-cat-table'+(compactPark()||["campgrounds","attractions"].includes(active)?' npt-cat-compact':'')+'"><thead><tr>'+cfg.cols.map(c=>'<th>'+esc(c[1])+'</th>').join("")+'<th>Edit</th></tr></thead><tbody>'+rows.map((row,i)=>'<tr'+(parkTab()?' class="npt-cat-park-row"':'')+'>'+cfg.cols.map(c=>'<td>'+summaryCell(row,c[0],i)+'</td>').join("")+'<td><button class="btn" data-edit="'+i+'">Edit</button></td></tr>').join("")+'</tbody></table></div>';
  $("#nptCatList").innerHTML=count?table:'<div class="npt-cat-empty">No records found.</div>';
+ $("#nptCatList").querySelectorAll("[data-national-detail]").forEach(panel=>{panel.ontoggle=()=>openNationalDetails(panel)});
  $("#nptCatList").querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>edit(rows[Number(b.dataset.edit)],b.dataset.focus));
  $("#nptCatList").querySelectorAll("[data-camp-edit]").forEach(b=>{b.onclick=()=>{const record=campgroundRows[Number(b.dataset.campEdit)];if(!record)return;active="campgrounds";renderTabs();edit(record,b.dataset.focus)}});
  $("#nptCatList").querySelectorAll("[data-add-campground]").forEach(b=>{b.onclick=()=>{const park=rows[Number(b.dataset.addCampground)];if(!park)return;active="campgrounds";renderTabs();edit(null,null,{park_id:park.id,country:park.country||"US",region:park.region||""})}});
@@ -303,7 +372,7 @@ async function load(){
   ?count+" national park"+(count===1?"":"s")+(search?" found":"")
   :count?((page*100+1)+"–"+Math.min((page+1)*100,count)+" of "+count):"0 records";
  $("#nptCatPrev").disabled=page===0;$("#nptCatNext").disabled=(page+1)*100>=count;
- status("");
+ status(national&&nationalCountsError?"Could not load park counts. Search again to retry.":"");
 }
 function cell(row,key){let v=row[key];if(key==="park_id"||key==="campground_id"){return v?((cache[key]||{})[v]||v):""}if(Array.isArray(v))return v.join(", ");if(v&&typeof v==="object")return JSON.stringify(v);if(typeof v==="boolean")return v?"Yes":"No";return v==null?"":v}
 async function relations(table){if(cache["table:"+table])return cache["table:"+table];let all=[],start=0;while(true){const r=await db().from(table).select(table==="npt_parks"?"id,name,region":"id,name,region").order("name").range(start,start+499);if(r.error)throw r.error;all=all.concat(r.data||[]);if(!r.data||r.data.length<500)break;start+=500}const opts=all.map(x=>({value:x.id,label:[x.name,x.region].filter(Boolean).join(" · ")}));cache["table:"+table]=opts;const map={};opts.forEach(x=>map[x.value]=x.label);const fk=table==="npt_parks"?"park_id":"campground_id";cache[fk]=map;return opts}
