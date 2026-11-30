@@ -131,7 +131,31 @@ function campLocation(c){
  }
  return ["transit","not applicable"].includes(context)?"other":"unknown";
 }
+function parkCampgrounds(parkId, location){
+ return (campgroundsByPark[parkId]||[]).filter(c=>campLocation(c)===location);
+}
+function nationalCampgroundDetail(c, location){
+ const url=[c.official_url,c.reservation_url].find(value=>/^https?:\/\//i.test(value||""));
+ const name=linkedName({...c,official_url:url});
+ const booking=/^https?:\/\//i.test(c.reservation_url||"")&&c.reservation_url!==url
+  ?' · <a href="'+esc(c.reservation_url)+'" target="_blank" rel="noopener noreferrer">Reservations</a>':"";
+ const miles=location==="outside"?" · "+esc(c.metadata.entrance_road_miles)+" road mi":"";
+ return name+miles+booking;
+}
+function nationalCampgroundGaps(park){
+ if(campgroundsLoadError)return "Lookup unavailable";
+ const campgrounds=[...parkCampgrounds(park.id,"inside"),...parkCampgrounds(park.id,"outside")];
+ const gaps=campgrounds.flatMap(c=>{
+  const fields=missing(c,"campgrounds");
+  if(!fields.length)return [];
+  const rowIndex=campgroundRowIndex[c.id];
+  const editFields=fields.map(([key,label])=>'<button class="npt-cat-gap" data-camp-edit="'+rowIndex+'" data-focus="'+esc(key)+'">'+esc(label)+'</button>');
+  return [nationalCampgroundDetail(c)+'<div>'+editFields.join(" ")+'</div>'];
+ });
+ return '<div title="Campgrounds with missing fields / campgrounds counted inside and outside the park">'+disclosure(gaps.length+" / "+campgrounds.length,gaps)+'</div>';
+}
 function compactGaps(r,i){
+ if(active==="national")return nationalCampgroundGaps(r);
  const items=missing(r).map(([key,label])=>'<button class="npt-cat-gap" data-edit="'+i+'" data-focus="'+esc(key)+'">'+esc(label)+'</button>');
  let total=missing(r,active,true).length;
  if(compactPark())return disclosure(items.length+"/"+total+" park fields",items);
@@ -143,10 +167,13 @@ function summaryCell(r,k,i){
  if(k==="park_attractions"||k==="inside"||k==="outside"){
   const attractions=k==="park_attractions";
   if(attractions?attractionError:campgroundsLoadError)return "Lookup unavailable";
-  const records=attractions?(attractionsByPark[r.id]||[]):(campgroundsByPark[r.id]||[]).filter(c=>campLocation(c)===k);
+  const records=attractions?(attractionsByPark[r.id]||[]):parkCampgrounds(r.id,k);
   const noun=attractions?"attraction":"campground";
-  const label=records.length?records.length+" "+noun+(records.length===1?"":"s"):"None recorded";
-  const confirmed=disclosure(label,records.map(c=>linkedName(c)+(k==="outside"?" · "+esc(c.metadata.entrance_road_miles)+" road mi":"")));
+  const label=records.length||active==="national"?records.length+" "+noun+(records.length===1?"":"s"):"None recorded";
+  const confirmed=disclosure(label,records.map(c=>{
+   if(active==="national"&&!attractions)return nationalCampgroundDetail(c,k);
+   return linkedName(c)+(k==="outside"?" · "+esc(c.metadata.entrance_road_miles)+" road mi":"");
+  }));
   if(attractions)return confirmed;
   const pending=(campgroundsByPark[r.id]||[]).filter(c=>{
    if(campLocation(c)!=="unknown")return false;
@@ -272,7 +299,9 @@ async function load(){
  $("#nptCatList").querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>edit(rows[Number(b.dataset.edit)],b.dataset.focus));
  $("#nptCatList").querySelectorAll("[data-camp-edit]").forEach(b=>{b.onclick=()=>{const record=campgroundRows[Number(b.dataset.campEdit)];if(!record)return;active="campgrounds";renderTabs();edit(record,b.dataset.focus)}});
  $("#nptCatList").querySelectorAll("[data-add-campground]").forEach(b=>{b.onclick=()=>{const park=rows[Number(b.dataset.addCampground)];if(!park)return;active="campgrounds";renderTabs();edit(null,null,{park_id:park.id,country:park.country||"US",region:park.region||""})}});
- $("#nptCatPage").textContent=count?((page*100+1)+"–"+Math.min((page+1)*100,count)+" of "+count):"0 records";
+ $("#nptCatPage").textContent=active==="national"
+  ?count+" national park"+(count===1?"":"s")+(search?" found":"")
+  :count?((page*100+1)+"–"+Math.min((page+1)*100,count)+" of "+count):"0 records";
  $("#nptCatPrev").disabled=page===0;$("#nptCatNext").disabled=(page+1)*100>=count;
  status("");
 }
