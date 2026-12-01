@@ -296,33 +296,119 @@ async function moveStop(s,to){const from=model.stops.indexOf(s);if(from<0||to<0|
 function dragStop(s,article,order){article._nptStop=s;const handle=btn('⠿',()=>say('Drag this handle to another row, or use the up and down arrows.'));handle.className='np-drag-handle';handle.draggable=false;handle.setAttribute('aria-label','Drag to reorder '+stopName(s));handle.title='Drag to reorder; or use the arrow buttons';handle.onpointerdown=e=>{if(busy)return;e.preventDefault();draggedStop=s;handle.setPointerCapture(e.pointerId);handle.classList.add('np-dragging');};handle.onpointermove=e=>{if(draggedStop!==s)return;const target=document.elementFromPoint(e.clientX,e.clientY)?.closest('.np-list-stop');root?.querySelectorAll('.np-drop-before,.np-drop-after').forEach(x=>x.classList.remove('np-drop-before','np-drop-after'));if(target&&target!==article){const after=e.clientY>target.getBoundingClientRect().top+target.getBoundingClientRect().height/2;target.classList.add(after?'np-drop-after':'np-drop-before');}};handle.onpointerup=e=>{if(draggedStop!==s)return;const target=document.elementFromPoint(e.clientX,e.clientY)?.closest('.np-list-stop'),from=model.stops.indexOf(s);draggedStop=null;handle.classList.remove('np-dragging');root?.querySelectorAll('.np-drop-before,.np-drop-after').forEach(x=>x.classList.remove('np-drop-before','np-drop-after'));if(!target||target===article)return;const index=model.stops.indexOf(target._nptStop);if(index<0)return;const after=e.clientY>target.getBoundingClientRect().top+target.getBoundingClientRect().height/2;let to=index+(after?1:0);if(from<to)to--;run(()=>moveStop(s,to));};order.prepend(handle);}
 async function addBlankStop(index=0){if(model.stops.length>=100)throw Error('Limit reached: 100 stops.');if(!Number.isInteger(index)||index<0||index>model.stops.length)throw Error('Choose a position from Stop 1 through Stop '+(model.stops.length+1)+'.');const s={draft:true,kind:'campground',nights:1,activities:[],options:[],notes:''};model.stops.splice(index,0,s);expandedStops.add(s);dirty=true;focusStop=s;await render();}
 function roadSamples(coords,targets){let total=0;const d=[0];for(let i=1;i<coords.length;i++){total+=C.miles(coords[i-1],coords[i]);d.push(total);}return targets.map(t=>coords[d.findIndex(x=>x>=total*t)]||coords.at(-1));}
-function draftEditor(s,host){const gap=gapFor(s);host.append(el('strong','Between '+gap.from.name+' → '+gap.to.name),el('p','Move this row first, then find a place to break up this drive. Suggestions use these two neighboring stops.',{class:'np-muted'}));const kind=select([['campground','Campground'],['attraction','Attraction'],['address','Address']],s.kind);kind.setAttribute('aria-label','New stop type');kind.onchange=()=>run(async()=>{s.kind=kind.value;dirty=true;focusStop=s;await render();});host.append(field('What kind of stop?',kind));
- if(s.kind==='address'){const address=locationField('Address for new stop');host.append(address.box,btn('Use this address',()=>run(async()=>{const x=address.get();if(!x)throw Error('Find and select an address or map pin first.');await fillDraft(s,{name:x.name,latitude:x.point[0],longitude:x.point[1]});})));}
- else {const result=el('div',null,{class:'np-gap-results'});host.append(btn('Find suggestions between these stops',()=>run(()=>suggestGap(s,result)),true),result);}
+function draftEditor(s,host){
+ const gap=gapFor(s);
+ host.append(el('strong',gap.from.name+' → '+gap.to.name),el('p','Suggestions follow this row’s position in the itinerary.',{class:'np-muted'}));
+ const kind=select([['campground','Campground'],['attraction','Attraction'],['address','Address']],s.kind);
+ kind.setAttribute('aria-label','New stop type');
+ kind.onchange=()=>run(async()=>{s.kind=kind.value;dirty=true;focusStop=s;await render();});
+ host.append(field('What kind of stop?',kind));
+ if(s.kind==='address'){
+  const address=locationField('Address for new stop');
+  host.append(address.box,btn('Use this address',()=>run(async()=>{
+   const x=address.get();
+   if(!x)throw Error('Find and select an address or map pin first.');
+   await fillDraft(s,{name:x.name,latitude:x.point[0],longitude:x.point[1]});
+  })));
+ }else{
+  const result=el('div',null,{class:'np-gap-results','aria-live':'polite'});
+  const actions=el('div',null,{class:'np-stop-search-actions',role:'group','aria-label':'Where to find a stop'});
+  const choices=[
+   ['previous','← Near previous',gap.from.name,'Find a stop near '+gap.from.name],
+   ['between','Find suggestions','Between stops','Find suggestions between '+gap.from.name+' and '+gap.to.name],
+   ['next','Near next →',gap.to.name,'Find a stop before '+gap.to.name]
+  ];
+  for(const [mode,label,subtitle,accessibleLabel] of choices){
+   const action=btn(label,()=>run(async()=>{
+    for(const other of actions.children)other.setAttribute('aria-pressed',String(other===action));
+    await suggestGap(s,result,mode);
+   }),mode==='between');
+   action.append(el('small',subtitle));
+   action.setAttribute('aria-label',accessibleLabel);
+   action.setAttribute('aria-pressed','false');
+   actions.append(action);
+  }
+  host.append(actions,result);
+ }
  host.append(btn('Remove empty row',()=>run(async()=>{model.stops.splice(model.stops.indexOf(s),1);dirty=true;await render();})));
 }
 async function fillDraft(s,place){if(C.buildTrip({...model,stops:resolvedStops()}).length+s.nights>120)throw Error('This stop would exceed 120 days. Reduce other nights first.');s.park={id:null,name:place.name,latitude:place.latitude,longitude:place.longitude,official_url:place.official_url};s.campground=s.kind==='campground'?place:null;s.activities=s.kind==='attraction'?[place]:[];s.options=[...s.activities];if(s.kind==='attraction')s.nights=0;delete s.draft;expandedStops.add(s);changed();focusStop=s;await render();say('Stop added in this position. Road distances and dates updated.');}
+async function stopSuggestionCandidates(points,kind,radius,excluded){
+ const jobs=points.flatMap(p=>kind==='campground'
+  ?[campsNear(p,radius),mappedCampgrounds(p,radius)]
+  :[attractionCandidates(p,radius)]);
+ const outcomes=await Promise.allSettled(jobs),candidates=[];
+ for(const outcome of outcomes){
+  if(outcome.status!=='fulfilled')continue;
+  for(const c of outcome.value){
+   if(excluded.has(c.name.toLowerCase())||kind==='campground'&&!C.fit(c,model.basics.vehicle).ok)continue;
+   if(!candidates.some(x=>x.name.toLowerCase()===c.name.toLowerCase()&&C.miles(C.point(x),C.point(c))<.5))candidates.push(c);
+  }
+ }
+ return {candidates,unavailable:outcomes.every(x=>x.status==='rejected'),partial:outcomes.some(x=>x.status==='rejected')};
+}
 async function gapOptions(gap,kind,excluded=new Set()){
  const routeData=await json('https://routing.openstreetmap.de/routed-car/route/v1/driving/'+[gap.from.point,gap.to.point].map(p=>p[1]+','+p[0]).join(';')+'?overview=full&geometries=geojson');const direct=routeData.routes?.[0];if(!direct)throw Error('No road route found between these stops. Choose an address instead.');
  const coords=direct.geometry.coordinates.map(p=>[p[1],p[0]]),preferredDistance=model.basics.hours!=null?model.basics.hours*45:(model.basics.distance??270),preferred=Math.min(.75,Math.max(.25,preferredDistance/(direct.distance/1609.344))),samples=roadSamples(coords,[.25,preferred,.75]);
- const jobs=samples.flatMap(p=>kind==='campground'?[campsNear(p,40),mappedCampgrounds(p,40)]:[attractionCandidates(p)]),outcomes=await Promise.allSettled(jobs);let candidates=[];
- for(const r of outcomes)if(r.status==='fulfilled')for(const c of r.value){if(excluded.has(c.name.toLowerCase())||kind==='campground'&&!C.fit(c,model.basics.vehicle).ok)continue;if(!candidates.some(x=>x.name.toLowerCase()===c.name.toLowerCase()&&C.miles(C.point(x),C.point(c))<.5))candidates.push(c);}
- const targetMiles=Math.min(model.basics.hours!=null?model.basics.hours*45:(model.basics.distance??270),direct.distance/1609.344/2);candidates.sort((a,b)=>{const score=c=>Math.abs(C.miles(gap.from.point,C.point(c))-targetMiles)+2*(C.miles(gap.from.point,C.point(c))+C.miles(C.point(c),gap.to.point)-C.miles(gap.from.point,gap.to.point));return (kind==='attraction'?sightPriority(a)-sightPriority(b):0)||score(a)-score(b);});candidates=candidates.slice(0,24);
- if(!candidates.length)return {choices:[],unavailable:outcomes.every(x=>x.status==='rejected'),partial:false,direct};
+ const {candidates,unavailable,partial}=await stopSuggestionCandidates(samples,kind,kind==='campground'?40:50,excluded);
+ const targetMiles=Math.min(model.basics.hours!=null?model.basics.hours*45:(model.basics.distance??270),direct.distance/1609.344/2);candidates.sort((a,b)=>{const score=c=>Math.abs(C.miles(gap.from.point,C.point(c))-targetMiles)+2*(C.miles(gap.from.point,C.point(c))+C.miles(C.point(c),gap.to.point)-C.miles(gap.from.point,gap.to.point));return (kind==='attraction'?sightPriority(a)-sightPriority(b):0)||score(a)-score(b);});candidates.length=Math.min(candidates.length,24);
+ if(!candidates.length)return {choices:[],unavailable,partial,direct};
  const pts=[gap.from.point,...candidates.map(C.point),gap.to.point];let table=null;try{table=await json('https://routing.openstreetmap.de/routed-car/table/v1/driving/'+pts.map(p=>p[1]+','+p[0]).join(';')+'?annotations=distance,duration');}catch{}
  const choices=candidates.map((c,i)=>{const a=table?.distances?.[0]?.[i+1],b=table?.distances?.[i+1]?.[pts.length-1];return {c,a,b,firstSeconds:table?.durations?.[0]?.[i+1],secondSeconds:table?.durations?.[i+1]?.[pts.length-1],extra:a!=null&&b!=null?Math.max(0,a+b-direct.distance):null};});choices.sort((a,b)=>{const score=x=>x.extra==null?Infinity:x.extra/1609.344*2+Math.abs(x.a/1609.344-targetMiles);return score(a)-score(b);});
- return {choices,partial:outcomes.some(x=>x.status==='rejected'),direct};
+ return {choices,partial,direct};
 }
-async function suggestGap(s,host){
- const gap=gapFor(s),kind=s.kind;
- host.replaceChildren(el('p','Finding suggestions along this driving leg…',{role:'status'}));
- const {choices,direct,partial,unavailable}=await gapOptions(gap,kind);
- if(!choices.length){
-  host.replaceChildren(el('p',unavailable?'Search services are unavailable. Retry or choose Address.':'No matching mapped places found along this route.'));return;
+async function nearbyStopOptions(anchor,kind,mode,excluded){
+ const {candidates,unavailable,partial}=await stopSuggestionCandidates([anchor.point],kind,30,excluded);
+ if(!candidates.length)return {choices:[],unavailable,partial};
+ const distance=c=>C.miles(anchor.point,C.point(c));
+ candidates.sort((a,b)=>distance(a)-distance(b));
+ const shortlist=candidates.slice(0,50);
+ const pts=[anchor.point,...shortlist.map(C.point)];
+ const indices=shortlist.map((_,i)=>i+1).join(';');
+ const fromPrevious=mode==='previous';
+ const coords=pts.map(p=>p[1]+','+p[0]).join(';');
+ const table=await json('https://routing.openstreetmap.de/routed-car/table/v1/driving/'+coords+
+  '?sources='+(fromPrevious?'0':indices)+'&destinations='+(fromPrevious?indices:'0')+'&annotations=distance');
+ if(!Array.isArray(table.distances))throw Error('Driving distances are unavailable.');
+ const choices=shortlist.map((c,i)=>({
+  c,meters:fromPrevious?table.distances[0]?.[i]:table.distances[i]?.[0]
+ })).filter(x=>Number.isFinite(x.meters)&&x.meters<=30*1609.344);
+ choices.sort((a,b)=>a.meters-b.meters||(kind==='attraction'?sightPriority(a.c)-sightPriority(b.c):0));
+ return {choices,unavailable,partial};
+}
+async function suggestGap(s,host,mode='between'){
+ const gap=gapFor(s),kind=s.kind,between=mode==='between';
+ const anchor=mode==='previous'?gap.from:gap.to;
+ const excluded=new Set(resolvedStops().flatMap(stop=>[stop.park?.name,stop.campground?.name])
+  .filter(Boolean).map(name=>name.toLowerCase()));
+ host.replaceChildren(el('p',between?'Finding suggestions along this driving leg…':'Finding suggestions near '+anchor.name+'…'));
+ try{
+  const {choices,direct,partial,unavailable}=between
+   ?await gapOptions(gap,kind,excluded):await nearbyStopOptions(anchor,kind,mode,excluded);
+  if(!choices.length){
+   host.replaceChildren(el('p',unavailable?'Search services are unavailable. Try again or choose Address.'
+    :between?'No matching mapped places found along this route.':'No matching places found within 30 driving miles of '+anchor.name+'.'));
+   return;
+  }
+  const heading=between?gap.from.name+' → '+gap.to.name+' · '+Math.round(direct.distance/1609.344)+' road miles without this stop.'
+   :'Within 30 driving miles of '+anchor.name+' · closest first';
+  host.replaceChildren(el('p',heading));
+  if(partial)host.append(el('small','Some search sources were unavailable.'));
+  for(const {c,a,b,extra,meters} of choices.slice(0,12)){
+   const card=el('div',null,{class:'np-result'});
+   const road=between
+    ?extra==null?'Road comparison unavailable.':Math.round(a/1609.344)+' mi from '+gap.from.name+' · '+Math.round(b/1609.344)+' mi to '+gap.to.name+' · '+Math.round(extra/1609.344)+' extra mi'
+    :Math.round(meters/1609.344)+' road mi '+(mode==='previous'?'from ':'to ')+anchor.name;
+   card.append(el('h4',c.name),el('p',road));
+   if(kind==='campground')card.append(el('p',C.fit(c,model.basics.vehicle).label+' · '+C.hookups(c)));
+   card.append(link('Place details',placeDetailsUrl(c)),btn('Use this '+(kind==='campground'?'campground':'attraction'),()=>run(()=>fillDraft(s,c))));
+   host.append(card);
+  }
+  host.append(link('Map data © OpenStreetMap contributors','https://www.openstreetmap.org/copyright'));
+ }catch{
+  host.replaceChildren(el('p',between?'Could not load suggestions along this driving leg. Try a nearby search or choose Address.'
+   :'Could not check driving distances near '+anchor.name+'. Try again or choose Address.'));
  }
- host.replaceChildren(el('p',gap.from.name+' → '+gap.to.name+' · '+Math.round(direct.distance/1609.344)+' road miles without this stop.'),el('small','Suggestions near three points along the road route, ranked by added driving and a useful driving break. Confirm access, RV fit and availability. '+(partial?'Some search sources were unavailable.':'')));
- for(const {c,a,b,extra} of choices.slice(0,12)){const card=el('div',null,{class:'np-result'});card.append(el('h4',c.name),el('p',extra==null?'Road comparison unavailable — distances will be retried when selected.':Math.round(a/1609.344)+' mi from '+gap.from.name+' · '+Math.round(b/1609.344)+' mi to '+gap.to.name+' · '+Math.round(extra/1609.344)+' extra mi'));if(kind==='campground')card.append(el('p',C.fit(c,model.basics.vehicle).label+' · '+C.hookups(c)));card.append(link('Place details',placeDetailsUrl(c)),btn('Use this '+(kind==='campground'?'campground':'attraction'),()=>run(()=>fillDraft(s,c))));host.append(card);}
- host.append(link('Map data © OpenStreetMap contributors','https://www.openstreetmap.org/copyright'));
 }
 
 function dismissPlace(name){

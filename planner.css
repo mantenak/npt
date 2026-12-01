@@ -39,3 +39,9 @@
   color: #40574c;
   font-size: .8rem;
 }
+
+.np-stop-search-actions{display:flex;align-items:stretch;flex-wrap:wrap;gap:8px;margin:8px 0 12px}
+.np-stop-search-actions .btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;max-width:100%;min-width:0;text-align:center}
+.np-stop-search-actions .btn small{font-size:.82em;font-weight:500;max-width:100%;overflow-wrap:anywhere}
+.np-stop-search-actions .btn[aria-pressed="true"]{outline:2px solid #4f7f65;outline-offset:1px}
+@media(max-width:560px){.np-stop-search-actions .btn{flex:1 1 125px}}
