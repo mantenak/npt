@@ -641,12 +641,12 @@ function campgroundFacts(c,vehicle){
  const address=typeof m.address==='string'?m.address:null;
  const inventory=m.source_published_site_inventory;
  const sites=Number(inventory?.total)||null;
- const length=Number(c.max_trailer_length_ft);
+ const trailerLength=Number(c.max_trailer_length_ft),rvLength=Number(c.max_rv_length_ft);
  return [
   C.fit(c,vehicle).label,
   hookup('Electric',c.electric_hookups),hookup('Water',c.water_hookups),hookup('Sewer',c.sewer_hookups),
   amps?amps+' amp':null,rate||'Nightly rate unconfirmed',
-  length>0?'Published trailer limit '+length+' ft':null,
+  trailerLength>0?'Published trailer limit '+trailerLength+' ft':rvLength>0?'Largest RV sites up to '+rvLength+' ft; confirm selected site':null,
   sites?sites+' published sites':null,address,m.telephone||c.phone||null
  ].filter(Boolean).join(' · ');
 }
@@ -814,8 +814,10 @@ async function campSearch(s,card){
  box.append(msg,results,link('Map data © OpenStreetMap contributors','https://www.openstreetmap.org/copyright'));
  card.append(box);
  let found=[],coverage='';
+ const names=camp=>[camp.name,...(Array.isArray(camp.metadata?.aliases)?camp.metadata.aliases:[])];
+ const nameKey=name=>attractionWords(name).join('');
  const matches=(camp,words)=>{
-  const name=attractionWords([camp.name,camp.operator,camp.metadata?.brand].filter(Boolean).join(' ')).join('');
+  const name=nameKey([...names(camp),camp.operator,camp.metadata?.brand].filter(Boolean).join(' '));
   return words.every(word=>name.includes(word));
  };
  function show(){
@@ -858,7 +860,7 @@ async function campSearch(s,card){
     request=request.gte('longitude',center[1]-lonRange).lte('longitude',center[1]+lonRange);
    }
    for(const word of words){
-    request=request.or('name.ilike.%'+word+'%,operator.ilike.%'+word+'%,metadata->>brand.ilike.%'+word+'%');
+    request=request.or(['name','operator','metadata->>brand','metadata->>aliases'].map(field=>field+'.ilike.%'+word+'%').join(','));
    }
    catalog=query(request.limit(100).abortSignal(AbortSignal.timeout(15000)));
   }else catalog=campsNear(center,range);
@@ -870,8 +872,8 @@ async function campSearch(s,card){
    if(source.status!=='fulfilled')continue;
    for(const camp of source.value){
     if(C.miles(center,C.point(camp))>range||!matches(camp,words))continue;
-    const name=attractionWords(camp.name).join('');
-    if(!found.some(other=>attractionWords(other.name).join('')===name&&C.miles(C.point(other),C.point(camp))<.5)){
+    const keys=names(camp).map(nameKey).filter(Boolean);
+    if(!found.some(other=>C.miles(C.point(other),C.point(camp))<.5&&names(other).map(nameKey).some(key=>keys.includes(key)))){
      found.push({...camp});
     }
    }
