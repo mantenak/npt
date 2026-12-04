@@ -58,3 +58,41 @@
   width: 27px;
   height: 19px;
 }
+
+.npt-reservations-title {margin: 8px 0; font-size: 1.125rem}
+.npt-reservations {border: 1px solid #d6dfd3; border-radius: 8px; background: #fffdf8}
+.npt-reservation-grid {
+  display: grid;
+  grid-template-columns: minmax(100px, 1fr) minmax(170px, 1.6fr) minmax(115px, 1fr) minmax(154px, auto);
+  align-items: center;
+  gap: 8px 12px;
+  padding: 6px 10px;
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+.npt-reservation-heading {background: #e5ede3; font-weight: 750; border-radius: 8px 8px 0 0}
+.npt-reservation-row {border-top: 1px solid #d6dfd3}
+.npt-reservation-row:nth-child(odd) {background: #f5f7f0}
+.npt-reservation-name {display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px}
+.npt-reservation-name small {color: #40574c}
+.npt-reservation-status-cell select, .npt-reservation-status {
+  color: #173c32;
+  border: 1px solid #bdcbc2;
+  border-radius: 6px;
+  background: #fff;
+  display: inline-block;
+  padding: 4px 6px;
+  font-size: .875rem;
+}
+.npt-reservation-status-cell [data-status="pending"] {background: #fff0cf; color: #69440f}
+.npt-reservation-status-cell [data-status="confirmed"] {background: #e5f0e5; color: #23523b}
+.npt-reservation-details {border-top: 1px solid #d6dfd3; background: #fff; padding: 8px 12px; font-size: .875rem}
+.npt-reservation-details[hidden], .npt-reservation-feedback:empty {display: none}
+.npt-reservation-details p, .npt-reservation-feedback {margin: 4px 0}
+@media (max-width: 700px) {
+  .npt-reservation-heading {display: none}
+  .npt-reservation-grid {grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)}
+  .npt-reservation-name {grid-column: 1 / -1; grid-row: 1}
+  .npt-reservation-park {grid-column: 1 / -1}
+  .npt-reservation-status-cell select {max-width: 100%}
+}

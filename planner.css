@@ -111,14 +111,17 @@
 .np-stop-list {min-width: 0}
 .np-list-grid {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(112px, 1fr) 62px 88px 104px 108px;
+  grid-template-columns: minmax(82px, 1fr) minmax(96px, 1.65fr) minmax(98px, 1fr) 54px 78px 90px 102px;
   align-items: center;
   gap: 8px;
   padding: 6px 9px;
   border-inline: 1px solid transparent;
 }
 .np-list-heading {top: var(--np-editor-sticky-height); z-index: 5}
-.np-list-grid > :first-child {overflow-wrap: anywhere}
+.np-list-grid > :is(:first-child, :nth-child(2)) {overflow-wrap: anywhere}
+.np-endpoint > strong {grid-column: span 2}
+.np-endpoint > span:nth-child(2) {display: none}
+.np-list-park {color: #40574c}
 .np-list-grid > span,
 .np-drive-cell strong,
 .np-stop-toggle {font-size: .875rem}
@@ -128,7 +131,7 @@
 .np-order .np-drag-handle {
   display: grid;
   place-items: center;
-  flex: 0 0 32px;
+  flex: 0 0 30px;
   min-height: 32px;
   padding: 0;
   line-height: 1;
@@ -167,7 +170,9 @@
     gap: 4px 7px;
   }
   .np-list-heading {display: none}
-  .np-list-stop > .np-list-grid > :first-child {grid-column: 1 / -1; grid-row: 1; padding-right: 110px}
+  .np-list-stop > .np-list-grid > .np-stop-toggle {grid-column: 1 / -1; grid-row: 1; padding-right: 104px}
+  .np-list-stop > .np-list-grid > .np-list-park {grid-column: 1 / -1; grid-row: 2}
+  .np-list-stop > .np-list-grid > .np-list-park-empty {display: none}
   .np-list-stop .np-order {grid-column: 3 / -1; grid-row: 1; justify-self: end}
   .np-list-dates::before, .np-list-nights::before, .np-list-cost::before, .np-list-stop .np-drive-cell::before {
     display: block;
@@ -181,7 +186,7 @@
   .np-list-stop .np-drive-cell::before {content: 'Drive'}
   .np-list-grid input {width: 44px}
   .np-endpoint > strong {grid-column: 1 / -1}
-  .np-endpoint > :is(:nth-child(3), :nth-child(4), :nth-child(6)) {display: none}
+  .np-endpoint > :is(:nth-child(4), :nth-child(5), :nth-child(7)) {display: none}
   .np-endpoint .np-drive-cell {grid-column: 4}
 }
 @media (max-width: 360px) {

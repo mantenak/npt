@@ -287,6 +287,9 @@
     if(!existing)return savePayload(proposal,"private");
     if(!mine.some(t=>t.id===existing.id)||!existing.updatedAt)throw Error("Reopen this trip from My Trips before editing.");
     const value=payload(proposal,existing.privacy||"private");
+    if(existing.preferences?.reservationStatuses){
+      value.preferences.reservationStatuses=existing.preferences.reservationStatuses;
+    }
     const {data,error}=await db.from("npt_trips").update(value).eq("id",existing.id).eq("owner_id",user.id).eq("updated_at",existing.updatedAt).select("id").maybeSingle();
     if(error)throw error;
     if(!data)throw Error("This trip changed on another device. Reopen it from My Trips before saving.");
@@ -441,7 +444,7 @@
     box.append(editor);
   };
   window.saveNptStay=async function(trip,changed){
-    if(!window.nptCanEdit?.() || !user || !trip.updatedAt) throw Error("Open the trip under My Trips to edit a stay.");
+    if(!window.nptCanEdit?.() || lastViewed!==trip || !user || !trip.updatedAt) throw Error("Open the trip under My Trips to make changes.");
     const {data,error}=await db.from("npt_trips")
       .update({...changed,updated_at:new Date().toISOString()})
       .eq("id",trip.id).eq("owner_id",user.id).eq("updated_at",trip.updatedAt)
@@ -449,9 +452,10 @@
     if(error) throw error;
     if(!data) throw Error("This trip changed. Reopen it from My Trips and try again.");
     trip.updatedAt=data.updated_at;
-    trip.days=changed.itinerary;
-    trip.segments=changed.route_segments;
-    trip.campgrounds=changed.campgrounds;
+    if(changed.itinerary) trip.days=changed.itinerary;
+    if(changed.route_segments) trip.segments=changed.route_segments;
+    if(changed.campgrounds) trip.campgrounds=changed.campgrounds;
+    if(changed.preferences) trip.preferences=changed.preferences;
     await refreshMine();
   };
   async function setPrivacy(t) {
@@ -497,7 +501,12 @@
   window.copySharedTrip=async function(t) {
     if(t.allowCopy===false)return;
     if(!user){if(t.privacy==="public")remember({type:"copy",id:t.id});return showAuth();}
-    try{const copy={...t,startDate:t.startDate||null,name:t.name+" (Copy)",importedFromSwift:false,restorationStatus:false};const id=await savePayload(copy,"private");tripHome="mine";window.openTrip(id);}
+    try{
+      const preferences={...t.preferences};
+      delete preferences.reservationStatuses;
+      const copy={...t,preferences,startDate:t.startDate||null,name:t.name+" (Copy)",importedFromSwift:false,restorationStatus:false};
+      const id=await savePayload(copy,"private");tripHome="mine";window.openTrip(id);
+    }
     catch(e){alert("Couldn't copy trip: "+e.message);}
   };
   window.importNPTFile=async function(file) {

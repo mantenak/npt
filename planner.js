@@ -80,7 +80,12 @@ window.openNptPlanner=async function(trip=null){
  if(!window.nptCloud?.signedIn()){window.startWizard();return;}
  window.closeNptWalk?.();window.showHome?.();
  editing=trip;dirty=false;model=trip?.preferences?.planner?JSON.parse(JSON.stringify(trip.preferences.planner)):trip?C.fromTrip(window.nptCloud.editorSource(trip)):null;geometry=null;op++;shell(trip?'Edit itinerary':'Plan a new trip');
- if(model){await render();return;}showForm();
+ if(model){
+  model.stops.filter(s=>!s.draft).forEach((s,i)=>{
+   s.reservationId ||= trip.segments?.[i]?.reservationId||'stop-'+(trip.segments?.[i]?.sequence??i+1);
+  });
+  await render();return;
+ }showForm();
 };
 function roadTripPlace(place){
  if(place.latitude==null||place.longitude==null)return false;
@@ -648,6 +653,7 @@ async function render(){
  let routingError='';
  if(!model.route){say('Calculating roads and driving distances…');try{await route(false);}catch(e){routingError=e.message;}}
  if(!root||op!==renderOp||model!==renderModel)return;
+ resolvedStops().forEach(s=>{s.reservationId ||= crypto.randomUUID();});
  editorResize?.disconnect();map?.remove();map=null;body.classList.add('np-editor-wrap');body.replaceChildren();const t=C.buildTrip({...model,stops:resolvedStops()}),summary=el('div',null,{class:'np-summary'});summary.append(el('strong',t.name),el('span',`${t.length} days · ${model.stops.length} stops`));
  const review=el('section',null,{class:'np-search',hidden:''});
  const tools=el('div',null,{class:'np-plan-tools'}),actions=el('div',null,{class:'np-actions'}),add=btn('+ Add stop',()=>{insert.hidden=!insert.hidden;if(!insert.hidden)position.focus();});add.classList.add('np-add-stop');const insert=el('div',null,{class:'np-add-control',hidden:''}),position=input('number',1,{min:1,max:model.stops.length+1,step:1,'aria-label':'New stop position'});insert.append(field('Position (1–'+(model.stops.length+1)+')',position),btn('Insert row',()=>run(async()=>{const n=Number(position.value);if(!Number.isInteger(n)||n<1||n>model.stops.length+1)throw Error('Enter a stop position from 1 to '+(model.stops.length+1)+'.');await addBlankStop(n-1);})),btn('Cancel',()=>{insert.hidden=true;position.value='1';add.focus();}));actions.append(add,insert,btn('Recalculate trip',()=>run(()=>reviewTrip(review))),btn(editing?'Save changes':'Save private trip',()=>run(save),true));tools.append(actions);
@@ -706,14 +712,14 @@ async function render(){
   editor.style.setProperty('--np-editor-sticky-height',(header.offsetHeight+toolbar.offsetHeight)+'px');
  });
  editorResize.observe(header);editorResize.observe(toolbar);
- ['Stop name','Dates','Nights','Stay cost','Drive from previous','Order'].forEach(x=>headers.append(el('span',x)));cards.append(headers);
- const endpoint=(label,name,date,leg)=>{const row=el('div',null,{class:'np-list-grid np-endpoint'}),drive=el('span',null,{class:'np-drive-cell'});drive.textContent=leg?Math.round(leg.distance/1609.344)+' mi':label==='Start'?'—':'Unavailable';if(leg){const mi=leg.distance/1609.344,hr=leg.duration/3600,reasons=[];if(!model.basics.hours&&model.basics.distance&&mi>model.basics.distance)reasons.push('over '+model.basics.distance+' mi');if(model.basics.hours&&hr>model.basics.hours)reasons.push('over '+model.basics.hours+' hr');if(reasons.length){row.classList.add('np-list-stop-overlimit');drive.classList.add('np-over-limit');drive.replaceChildren(el('strong',Math.round(mi)+' mi'),el('small','⚠ '+reasons.join(' · '),{class:'np-limit-badge'}));}}row.append(el('strong',label+' · '+name),el('span',date),el('span','—'),el('span','—'),drive,el('span',''));cards.append(row);};
+ ['Park','Campground / stop','Dates','Nights','Stay cost','Drive from previous','Order'].forEach(x=>headers.append(el('span',x)));cards.append(headers);
+ const endpoint=(label,name,date,leg)=>{const row=el('div',null,{class:'np-list-grid np-endpoint'}),drive=el('span',null,{class:'np-drive-cell'});drive.textContent=leg?Math.round(leg.distance/1609.344)+' mi':label==='Start'?'—':'Unavailable';if(leg){const mi=leg.distance/1609.344,hr=leg.duration/3600,reasons=[];if(!model.basics.hours&&model.basics.distance&&mi>model.basics.distance)reasons.push('over '+model.basics.distance+' mi');if(model.basics.hours&&hr>model.basics.hours)reasons.push('over '+model.basics.hours+' hr');if(reasons.length){row.classList.add('np-list-stop-overlimit');drive.classList.add('np-over-limit');drive.replaceChildren(el('strong',Math.round(mi)+' mi'),el('small','⚠ '+reasons.join(' · '),{class:'np-limit-badge'}));}}row.append(el('strong',label+' · '+name),el('span',''),el('span',date),el('span','—'),el('span','—'),drive,el('span',''));cards.append(row);};
  endpoint('Start',model.basics.start.name,tripDate(0),null);
  let offset=0,resolvedIndex=0;
  for(let i=0;i<model.stops.length;i++){
   const s=model.stops[i],c=s.campground,article=el('article',null,{class:'np-list-stop'}),row=el('div',null,{class:'np-list-grid'}),detail=el('div',null,{class:'np-stop-detail'}),name=stopName(s);
   detail.hidden=!expandedStops.has(s);const toggle=btn((detail.hidden?'▸ ':'▾ ')+(i+1)+'. '+name,()=>{detail.hidden=!detail.hidden;detail.hidden?expandedStops.delete(s):expandedStops.add(s);toggle.textContent=(detail.hidden?'▸ ':'▾ ')+(i+1)+'. '+name;toggle.setAttribute('aria-expanded',String(!detail.hidden));});toggle.className='np-stop-toggle';toggle.setAttribute('aria-expanded',String(!detail.hidden));
-  if(s.draft){article.classList.add('np-draft-stop');const order=el('div',null,{class:'np-order'});for(const [delta,label] of [[-1,'Move up'],[1,'Move down']]){const arrow=btn(delta<0?'↑':'↓',()=>run(()=>moveStop(s,i+delta)));arrow.setAttribute('aria-label',label+' empty stop');arrow.dataset.boundary=String(i+delta<0||i+delta>=model.stops.length);order.append(arrow);}dragStop(s,article,order);row.append(toggle,el('span','Choose a place'),el('span','—'),el('span','—'),el('span','Pending'),order);article.append(row,detail);cards.append(article);draftEditor(s,detail);if(focusStop===s)article.dataset.focusStop='true';continue;}
+  if(s.draft){article.classList.add('np-draft-stop');const order=el('div',null,{class:'np-order'});for(const [delta,label] of [[-1,'Move up'],[1,'Move down']]){const arrow=btn(delta<0?'↑':'↓',()=>run(()=>moveStop(s,i+delta)));arrow.setAttribute('aria-label',label+' empty stop');arrow.dataset.boundary=String(i+delta<0||i+delta>=model.stops.length);order.append(arrow);}dragStop(s,article,order);row.append(el('span','—',{class:'np-list-park np-list-park-empty'}),toggle,el('span','Choose a place'),el('span','—'),el('span','—'),el('span','Pending'),order);article.append(row,detail);cards.append(article);draftEditor(s,detail);if(focusStop===s)article.dataset.focusStop='true';continue;}
   const dates=el('span',tripDate(offset)+' – '+tripDate(offset+s.nights),{class:'np-list-dates'});offset+=s.nights;
   const n=input('number',s.nights,{min:s.kind==='attraction'?0:1,max:119,'aria-label':'Nights at '+name});n.onchange=()=>run(async()=>{const v=Number(n.value);if(!Number.isInteger(v)||v<(s.kind==='attraction'?0:1)||t.length-s.nights+v>120){n.value=s.nights;throw Error('Enter whole nights (attractions may be 0) and keep the trip within 120 days.');}s.nights=v;dirty=true;await render();});
   const cost=el('span',costLabel(s),{class:'np-list-cost'}),leg=model.route?.legs?.[resolvedIndex++],drive=el('span',null,{class:'np-drive-cell'});if(leg){const miles=leg.distance/1609.344,hours=leg.duration/3600,reasons=[];drive.append(el('strong',Math.round(miles)+' mi'));drive.title=hours.toFixed(1)+' driving hours';if(!model.basics.hours&&model.basics.distance&&miles>model.basics.distance)reasons.push('over '+model.basics.distance+' mi');if(model.basics.hours&&hours>model.basics.hours)reasons.push('over '+model.basics.hours+' hr');if(reasons.length){drive.classList.add('np-over-limit');drive.append(el('small','⚠ '+reasons.join(' · '),{class:'np-limit-badge'}));article.classList.add('np-list-stop-overlimit');}}else drive.textContent='Unavailable';
@@ -722,7 +728,8 @@ async function render(){
   dragStop(s,article,order);if(focusStop===s)article.dataset.focusStop='true';
   const nights=el('div',null,{class:'np-list-nights'});
   nights.append(n);
-  row.append(toggle,dates,nights,cost,drive,order);article.append(row);
+  const park=C.parkName(s.park)||s.activities.find(a=>a.npt_parks?.name)?.npt_parks.name;
+  row.append(el('span',park||'—',{class:'np-list-park'+(park?'':' np-list-park-empty')}),toggle,dates,nights,cost,drive,order);article.append(row);
   article.append(detail);cards.append(article);
   const detailGrid=el('div',null,{class:'np-stop-detail-grid'});
   const stay=el('section',null,{class:'np-stop-stay'}),plans=el('section',null,{class:'np-stop-plans'});

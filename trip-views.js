@@ -121,10 +121,143 @@
     card.append(form);
     search.focus();
   }
+  const reservationLabels={pending:"Pending",confirmed:"Confirmed",not_needed:"No reservation needed"};
+  function reservationRows(trip){
+    const rows=[];
+    const days=trip.days||[], segments=trip.segments||[];
+    const covered=new Set(), keys=new Set();
+    function add(segment,entries,first,last,id){
+      const park=segment.reservationPark??window.NptPlannerCore.parkName({name:segment.park,id:segment.catalogParkId});
+      const from=entries[0]?.dayNumber||first+1;
+      const to=entries.at(-1)?.dayNumber||last+1;
+      const start=formatDate(trip.startDate,from)||"Day "+from;
+      const activities=segment.reservationActivities??
+        entries.flatMap(day=>day.activities||[]).map(a=>typeof a==="string"?{name:a}:a);
+      function append(type,name,dates,details={},url){
+        if(!name) return;
+        const key=JSON.stringify([id,type,name]);
+        if(keys.has(key)) return;
+        keys.add(key);
+        rows.push({key,park,type,name,dates,details,url});
+      }
+      if(segment.campground){
+        const details=findDetailedCampground(trip,segment)||{};
+        const departure=formatDate(trip.startDate,to+1);
+        const end=departure||"Day "+(to+1);
+        append("Campground",segment.campground,start+" – "+end,details,bookingLink(details));
+      }
+      for(const attraction of activities){
+        if(!attraction?.name) continue;
+        const visit=segment.reservationActivities
+          ?entries.find(day=>day.activities?.includes(attraction.name))
+          :entries.find(day=>day.activities?.some(a=>(typeof a==="string"?a:a.name)===attraction.name));
+        const day=visit?.dayNumber||from;
+        const url=attraction.url||attraction.official_url;
+        append("Attraction",attraction.name,formatDate(trip.startDate,day)||"Day "+day,{},url?.startsWith("https://")?url:null);
+      }
+    }
+    let offset=0;
+    for(const [index,segment] of segments.entries()){
+      const entries=[];
+      for(const [i,day] of days.entries()){
+        if(day.segmentNumber==null||String(day.segmentNumber)!==String(segment.sequence)) continue;
+        covered.add(i);entries.push(day);
+      }
+      const nights=Math.max(0,Number(segment.nights)||entries.length);
+      add(segment,entries,offset,offset+Math.max(0,nights-1),segment.reservationId||"stop-"+(segment.sequence??index+1));
+      offset+=nights;
+    }
+    // Restored trips can contain day entries without a matching route segment.
+    for(let i=0;i<days.length;i++){
+      if(covered.has(i)) continue;
+      const day=days[i];
+      let end=i;
+      if(day.campground){
+        while(end+1<days.length&&!covered.has(end+1)&&days[end+1].campground===day.campground&&
+          days[end+1].park===day.park&&days[end+1].segmentNumber===day.segmentNumber) end++;
+      }
+      add(day,days.slice(i,end+1),i,end,"day-"+(i+1));
+      i=end;
+    }
+    return rows;
+  }
+
+  function renderReservations(box,trip){
+    const rows=reservationRows(trip);
+    if(!rows.length){box.append(el("p","No campgrounds or attractions are planned for this trip."));return;}
+    const editable=Boolean(window.nptCanEdit?.()&&trip.updatedAt);
+    const heading=el("h4",trip.name+" reservations",{class:"npt-reservations-title"});
+    const table=el("div",undefined,{class:"npt-reservations","aria-label":"Reservations for "+trip.name});
+    const headers=el("div",undefined,{class:"npt-reservation-grid npt-reservation-heading"});
+    ["Park","Campground / attraction","Dates","Status"].forEach(label=>headers.append(el("span",label)));
+    table.append(headers);
+    const feedback=el("p","",{role:"status",class:"npt-reservation-feedback"});
+    box.append(heading,feedback,table);
+    const campgroundCounts=new Map();
+    for(const row of rows) if(row.type==="Campground") campgroundCounts.set(row.name,(campgroundCounts.get(row.name)||0)+1);
+    let saving=false;
+    for(const {key,park,type,name,dates,details,url} of rows){
+      const article=el("article",undefined,{class:"npt-reservation-row"});
+      const line=el("div",undefined,{class:"npt-reservation-grid"});
+      const panel=el("div",undefined,{class:"npt-reservation-details"});
+      panel.hidden=true;
+      const toggle=button("▸ "+name,()=>{
+        panel.hidden=!panel.hidden;
+        toggle.textContent=(panel.hidden?"▸ ":"▾ ")+name;
+        toggle.setAttribute("aria-expanded",String(!panel.hidden));
+      });
+      toggle.className="np-stop-toggle";toggle.setAttribute("aria-expanded","false");
+      const item=el("div",undefined,{class:"npt-reservation-name"});
+      item.append(toggle,el("small",type));
+      const saved=trip.preferences?.reservationStatuses?.[key];
+      let status=Object.hasOwn(reservationLabels,saved)?saved:
+        details.reserved&&campgroundCounts.get(name)===1?"confirmed":"pending";
+      const statusCell=el("div",undefined,{class:"npt-reservation-status-cell"});
+      if(editable){
+        const select=el("select",undefined,{"aria-label":name+", "+dates+" reservation status","data-status":status});
+        Object.entries(reservationLabels).forEach(([value,label])=>select.append(el("option",label,{value})));
+        select.value=status;
+        select.onchange=async()=>{
+          if(saving){select.value=status;return;}
+          const value=select.value;
+          if(!Object.hasOwn(reservationLabels,value)) return;
+          saving=true;
+          const controls=table.querySelectorAll("select");
+          controls.forEach(control=>control.disabled=true);
+          feedback.textContent="Saving reservation status…";
+          try{
+            const preferences={...trip.preferences,reservationStatuses:{...trip.preferences?.reservationStatuses,[key]:value}};
+            await window.saveNptStay(trip,{preferences});
+            status=value;select.dataset.status=value;
+            feedback.textContent=name+" · "+reservationLabels[value];
+          }catch(error){
+            select.value=status;
+            feedback.textContent=error.message||"Could not save the reservation status.";
+          }finally{
+            saving=false;controls.forEach(control=>control.disabled=false);
+          }
+        };
+        statusCell.append(select);
+      }else statusCell.append(el("span",reservationLabels[status],{class:"npt-reservation-status","data-status":status}));
+      line.append(el("span",park||"—",{class:"npt-reservation-park"}),item,
+        el("span",dates,{class:"npt-reservation-dates"}),statusCell);
+      const fields=el("dl",undefined,{class:"npt-stay-fields"});
+      for(const [label,value] of [
+        ["Location",details.location],["Booked arrival",details.arrivalDate],["Booked departure",details.departureDate],
+        ["Booking provider",details.provider],["Availability",details.availabilityStatus],
+        ["Booking window",details.bookingWindow],["Site",details.siteNumber],["Booking mode",details.bookingMode]
+      ]) dataRow(fields,label,value);
+      if(fields.childElementCount) panel.append(fields);
+      if(details.reservationNotes) panel.append(el("p",details.reservationNotes));
+      if(url) panel.append(el("a",type==="Campground"?"Open booking website":"Attraction website",{href:url,target:"_blank",rel:"noopener noreferrer"}));
+      if(!panel.childElementCount) panel.append(el("p","No booking details are saved for this stop."));
+      article.append(line,panel);table.append(article);
+    }
+  }
   window.renderNptStays=(box,trip,mode)=>{
+    if(mode==="reservations"){renderReservations(box,trip);return;}
     const stays=getStays(trip);
     if(!stays.length){box.append(el("p","No overnight stays are planned yet."));return;}
-    if(mode==="reservations") box.append(el("p","Planned stays and reservation information saved with this trip. Unknown dates and bookings are marked below."));
     stays.forEach(stay=>{
       const card=el("article",undefined,{class:"dayitem npt-stay"});
       const top=el("div",undefined,{class:"npt-stay-head"});
@@ -151,22 +284,8 @@
       dataRow(fields,"Location",details.location||stay.day.location);
       dataRow(fields,"Hookups",stay.day.hookups||details.hookups);
       dataRow(fields,"RV length limit",details.maxRVFeet?details.maxRVFeet+" ft":null);
-      if(mode==="reservations"){
-        dataRow(fields,"Arrival",details.arrivalDate||formatDate(trip.startDate,from)||"Date not set");
-        dataRow(fields,"Departure",details.departureDate||formatDate(trip.startDate,to+1)||"Date not set");
-        dataRow(fields,"Status",details.reserved?"Reserved":"Planned · booking not confirmed");
-        dataRow(fields,"Booking provider",details.provider);
-        dataRow(fields,"Availability",details.availabilityStatus);
-        dataRow(fields,"Booking window",details.bookingWindow);
-        dataRow(fields,"Site",details.siteNumber);
-        dataRow(fields,"Booking mode",details.bookingMode);
-      }
       card.append(fields);
-      if(mode==="reservations"){
-        if(details.reservationNotes) card.append(el("p",details.reservationNotes));
-        const url=bookingLink(details);
-        if(url) card.append(el("a","Open booking website",{href:url,target:"_blank",rel:"noopener noreferrer"}));
-      } else if(details.securityIncidentStatus){
+      if(details.securityIncidentStatus){
         card.append(el("p","Security incident records: "+details.securityIncidentStatus));
       }
       box.append(card);
