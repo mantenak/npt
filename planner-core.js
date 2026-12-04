@@ -28,7 +28,7 @@ function fit(c,vehicle){
 const hookups=c=>c?.legacyHookups?c.legacyHookups:!c?'Not selected':c.electric_hookups===true&&c.water_hookups===true&&c.sewer_hookups===true?'Full hookups':c.electric_hookups===true?'Electric; water/sewer not confirmed':c.electric_hookups===false?'No electric hookups':'Hookups unknown';
 function parkName(place){
  const name=place?.name||'';
- return place?.id||/\b(?:national|state) park\b/i.test(name)?name:'';
+ return place?.id||/\b(?:national(?: and state)?|state) parks?\b(?:\s+(?:and|of|reserve|preserve)\b[^,]*)?(?:\s*\([^)]*\))?\s*$/i.test(name)?name:'';
 }
 function fromTrip(trip){
  const stops=(trip.segments||[]).map((seg,i)=>{
