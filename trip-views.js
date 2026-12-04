@@ -40,8 +40,47 @@
   function dataRow(dl,label,value){
     if(value===null||value===undefined||value==="") return;
     const pair=el("div");
-    pair.append(el("dt",label),el("dd",String(value)));
+    const content=el("dd",String(value));
+    pair.append(el("dt",label),content);
     dl.append(pair);
+    return content;
+  }
+  let campgroundAliases;
+  const unknownHookups=value=>!value||/^(?:hookups )?(?:unknown|unverified|not confirmed)$/i.test(value.trim());
+  async function refreshUnknownHookups(saved,stop,apply){
+    const db=window.nptCloud?.db;
+    const core=window.NptPlannerCore;
+    if(!stop.name||!unknownHookups(saved)||!db||!core) return;
+    try{
+      campgroundAliases??=Promise.resolve(db.from("npt_campgrounds")
+        .select("name,region,latitude,longitude,electric_hookups,water_hookups,sewer_hookups,metadata->aliases,metadata->>address")
+        .not("metadata->aliases","is",null)
+        .abortSignal(AbortSignal.timeout(10000))).then(({data,error})=>{
+          if(error) throw error;
+          return data||[];
+        }).catch(error=>{campgroundAliases=undefined;throw error;});
+      const normalize=value=>String(value||"").toLowerCase().replace(/[^a-z0-9]/g,"");
+      const city=normalize(String(stop.location||"").split(",")[0]);
+      const region=normalize(String(stop.location||"").split(",")[1]);
+      const name=normalize(stop.name);
+      const mapped=point(stop.mapPoint);
+      const matches=(await campgroundAliases).filter(row=>{
+        const aliases=Array.isArray(row.aliases)?row.aliases:[];
+        if(![row.name,...aliases].some(value=>normalize(value)===name)) return false;
+        if(mapped&&row.latitude!=null&&row.longitude!=null){
+          return core.miles(mapped,core.point(row))<=2;
+        }
+        const addressParts=String(row.address||"").split(",");
+        const addressCity=normalize(addressParts.at(-2));
+        const addressRegion=normalize(row.region);
+        return city&&city===addressCity&&(!region||region.length>2||region===addressRegion);
+      });
+      if(matches.length!==1) return;
+      const hookups=core.hookups(matches[0]);
+      if(!unknownHookups(hookups)) apply(hookups);
+    }catch{
+      // Keep the trip's saved value if the catalog is unavailable.
+    }
   }
   function bookingLink(details){
     if(details.bookingURL){
@@ -444,7 +483,13 @@
       const fields=el("dl",undefined,{class:"npt-stay-fields"});
       dataRow(fields,"Park",stay.day.park);
       dataRow(fields,"Location",details.location||stay.day.location);
-      dataRow(fields,"Hookups",stay.day.hookups||details.hookups);
+      const savedHookups=unknownHookups(stay.day.hookups)?details.hookups||stay.day.hookups:stay.day.hookups;
+      const hookupsCell=dataRow(fields,"Hookups",savedHookups||"Hookups unknown");
+      const segment=stay.segment==null?null:trip.segments?.find(item=>String(item.sequence)===String(stay.segment));
+      refreshUnknownHookups(savedHookups,{
+        name:stay.name,location:details.location||stay.day.location,
+        mapPoint:point(segment?.mapPoint)||point(details.mapPoint)||point(stay.day.mapPoint)
+      },hookups=>{hookupsCell.textContent=hookups;});
       dataRow(fields,"RV length limit",details.maxRVFeet?details.maxRVFeet+" ft":null);
       card.append(fields);
       if(details.securityIncidentStatus){
@@ -485,9 +530,18 @@
     const details=day.campground?findDetailedCampground(trip,{...segment,campground:day.campground,park:day.park,location:day.location}):null;
     const location=day.location||details?.location;
     if(location&&location!==(day.campground||day.park)) stop.append(el("p",location));
-    const facts=[day.hookups||details?.hookups,details?.maxTrailerFeet?details.maxTrailerFeet+" ft max trailer":null,
+    const savedHookups=unknownHookups(day.hookups)?details?.hookups||day.hookups:day.hookups;
+    const extraFacts=[details?.maxTrailerFeet?details.maxTrailerFeet+" ft max trailer":null,
       day.nightsSinceFullHookup!=null?"Night "+day.nightsSinceFullHookup+" since full hookups":null].filter(Boolean);
-    if(facts.length) stop.append(el("p",facts.join(" · "),{class:"np-muted"}));
+    const factLine=el("p",[savedHookups,...extraFacts].filter(Boolean).join(" · "),{class:"np-muted"});
+    if(factLine.textContent) stop.append(factLine);
+    refreshUnknownHookups(savedHookups,{
+      name:day.campground,location,
+      mapPoint:point(segment?.mapPoint)||point(details?.mapPoint)||point(day.mapPoint)
+    },hookups=>{
+      factLine.textContent=[hookups,...extraFacts].join(" · ");
+      if(!factLine.parentNode) stop.append(factLine);
+    });
     if(details){
       const url=bookingLink(details);
       if(url) stop.append(el("a","Campground booking website",{href:url,target:"_blank",rel:"noopener noreferrer"}));
