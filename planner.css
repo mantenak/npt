@@ -13,35 +13,179 @@
 .npt-walk-nav{align-items:flex-end!important}.npt-walk-nav>.btn,.npt-preview-primary>.btn,.npt-preview-control select{height:42px;min-height:42px;box-sizing:border-box;border-radius:9px}.npt-preview-control select{border:1px solid #bcc9c2;background:white;font:inherit;font-size:14px;color:#173c32}.npt-preview-primary{flex:1 1 360px;align-items:flex-end}.npt-preview-options>summary{height:42px;display:flex;align-items:center;padding:0 8px}.npt-preview-options>summary::before{content:'▸';margin-right:7px}.npt-preview-options[open]>summary::before{content:'▾'}.npt-walk-panel h3{margin-top:0}.npt-leg-summary{padding:12px;background:#edf3ed;border-radius:10px;margin-bottom:14px}.npt-leg-summary h3{font-size:19px}.npt-leg-summary dd{font-weight:600}.npt-leg-summary small{display:block;color:#65736c;font-size:11px;margin-top:10px}.npt-leg-row{border-bottom:1px solid #d8ddd8;padding-bottom:10px}.npt-leg-row .btn{width:100%}.npt-leg-row p{margin:4px 2px;font-size:12px;color:#65736c}
 
 /* Compact stop editor: all primary editing controls stay on the row. */
-.np-compact-plan{grid-template-columns:minmax(640px,2fr) minmax(300px,1fr);gap:18px}.np-compact-plan .np-map-column{top:115px}.np-compact-plan .np-map{height:60vh}.np-stop-list{min-width:0;max-height:calc(100vh - 178px);overflow:auto;overscroll-behavior:contain}.np-list-grid{display:grid;grid-template-columns:minmax(200px,2.2fr) minmax(105px,1.2fr) 60px 95px 100px 68px;align-items:center;gap:10px;padding:10px 12px;min-width:720px}.np-list-heading{background:#e5ede3;font-size:12px;font-weight:750;border-radius:8px 8px 0 0;position:sticky;top:0;z-index:5;box-shadow:0 2px 4px #193b2e18}.np-list-stop{background:#fffdf8;border:1px solid #d6dfd3;border-top:0}.np-list-stop:nth-child(odd){background:#f5f7f0}.np-stop-toggle{font:inherit;font-size:13px;font-weight:700;text-align:left;color:#214834;background:none;border:0;padding:5px 0;cursor:pointer;line-height:1.35}.np-list-grid>span{font-size:12px}.np-list-grid input{width:58px;padding:7px 5px;border:1px solid #b9c8b5;border-radius:6px;font:inherit;font-size:13px;background:#fff}.np-order{display:flex;gap:3px}.np-order .btn{padding:5px 8px;font-size:17px}.np-order .btn:disabled{opacity:.3;cursor:default}.np-stop-detail{padding:16px 20px;border-top:1px solid #d6dfd3;background:#fff}.np-stop-detail h4{margin:10px 0 6px}.np-stop-detail p{font-size:13px}.np-stop-detail textarea{width:100%;min-height:65px;margin:12px 0;border:1px solid #bac9b6;border-radius:8px;padding:10px;font:inherit}.np-stop-detail .np-attractions{margin:12px 0}.np-stop-detail .np-field input{width:140px}.np-endpoint{background:#eaf0e5;border:1px solid #d6dfd3;font-size:13px}.np-over-limit{color:#99540b;font-weight:750}.np-endpoint-pin{width:60px;border-radius:8px;font-size:11px}.np-compact-plan .np-map .leaflet-tooltip{white-space:normal;max-width:210px}
-@media(max-width:1100px){.np-compact-plan{grid-template-columns:1fr}.np-compact-plan .np-map-column{position:static;grid-row:1}.np-compact-plan .np-map{height:280px;min-height:240px}.np-list-heading{position:sticky;top:0;z-index:5}}
+.np-list-heading{background:#e5ede3;font-size:12px;font-weight:750;border-radius:8px 8px 0 0;position:sticky;top:0;z-index:5;box-shadow:0 2px 4px #193b2e18}.np-list-stop{background:#fffdf8;border:1px solid #d6dfd3;border-top:0}.np-list-stop:nth-child(odd){background:#f5f7f0}.np-stop-toggle{font:inherit;font-size:13px;font-weight:700;text-align:left;color:#214834;background:none;border:0;padding:5px 0;cursor:pointer;line-height:1.35}.np-list-grid>span{font-size:12px}.np-list-grid input{width:58px;padding:7px 5px;border:1px solid #b9c8b5;border-radius:6px;font:inherit;font-size:13px;background:#fff}.np-order{display:flex;gap:3px}.np-order .btn{padding:5px 8px;font-size:17px}.np-order .btn:disabled{opacity:.3;cursor:default}.np-stop-detail{padding:16px 20px;border-top:1px solid #d6dfd3;background:#fff}.np-stop-detail h4{margin:10px 0 6px}.np-stop-detail p{font-size:13px}.np-stop-detail textarea{width:100%;min-height:65px;margin:12px 0;border:1px solid #bac9b6;border-radius:8px;padding:10px;font:inherit}.np-stop-detail .np-attractions{margin:12px 0}.np-stop-detail .np-field input{width:140px}.np-endpoint{background:#eaf0e5;border:1px solid #d6dfd3;font-size:13px}.np-over-limit{color:#99540b;font-weight:750}.np-endpoint-pin{width:60px;border-radius:8px;font-size:11px}.np-compact-plan .np-map .leaflet-tooltip{white-space:normal;max-width:210px}
 
-.np-compact-plan *{box-sizing:border-box}.np-compact-plan .np-map .leaflet-tooltip{width:max-content;min-width:120px;max-width:210px}.np-compact-plan .np-list-grid input{width:58px}
+.np-compact-plan *{box-sizing:border-box}.np-compact-plan .np-map .leaflet-tooltip{width:max-content;min-width:120px;max-width:210px}
 
-.np-draft-stop{border:2px dashed #739580;background:#f0f5ed}.np-draft-stop .np-stop-detail{border-top:1px dashed #739580}.np-drag-handle{cursor:grab;touch-action:none;border:0;background:transparent;color:#315e42;font-size:24px;padding:2px 6px}.np-drag-handle:active{cursor:grabbing}.np-dragging{cursor:grabbing;opacity:.65}.np-drop-before{box-shadow:0 -4px #cb893f}.np-drop-after{box-shadow:0 4px #cb893f}.np-order{flex-wrap:wrap}.np-gap-results .np-result{margin-top:12px}.np-draft-stop .np-stop-toggle{font-weight:700}
+.np-draft-stop{border:2px dashed #739580;background:#f0f5ed}.np-draft-stop .np-stop-detail{border-top:1px dashed #739580}.np-drag-handle{cursor:grab;touch-action:none;border:0;background:transparent;color:#315e42;font-size:24px;padding:2px 6px}.np-drag-handle:active{cursor:grabbing}.np-dragging{cursor:grabbing;opacity:.65}.np-drop-before{box-shadow:0 -4px #cb893f}.np-drop-after{box-shadow:0 4px #cb893f}.np-gap-results .np-result{margin-top:12px}.np-draft-stop .np-stop-toggle{font-weight:700}
 
 .np-privacy-details{margin-top:12px;border:1px solid #cbd8ce;border-radius:10px;background:#f8faf6;padding:8px 12px}.np-privacy-details>summary{cursor:pointer;font-weight:750;color:#173c32}.np-privacy-details .section{margin-top:8px}
 .np-pretrip-search>summary{cursor:pointer;font-weight:750;color:#173c32}.np-discovery-controls{display:grid;grid-template-columns:1.1fr 2fr 1fr;gap:10px;align-items:end}.np-discovery-controls .np-field{min-width:0}.np-discovery-controls .np-field input,.np-discovery-controls .np-field select{width:100%}.np-discovery-results{max-height:440px;overflow:auto}.np-discovery-results .np-result{background:#fffdf8;padding:12px;border-radius:8px;margin:8px 0}.np-discovery-results .np-result .btn{margin-left:8px}.np-selected-places{border-top:1px solid #cbd8ce;margin-top:14px;padding-top:8px}.np-selected-places h4{margin:5px 0}.np-selected-row{display:flex;justify-content:space-between;align-items:center;gap:10px;background:#fff;border:1px solid #d5dfd5;border-radius:8px;padding:7px 10px;margin:5px 0;font-size:13px}
 @media(max-width:650px){.np-discovery-controls{grid-template-columns:1fr}.np-discovery-results .np-result .btn{display:block;margin:8px 0 0}}
-.np-editor-toolbar{position:sticky;top:var(--np-editor-header-height,100px);z-index:8;background:#faf9f4;padding:0 0 9px}.np-editor-toolbar .np-summary{margin:0;padding:5px 0 8px}.np-editor-toolbar .np-status{margin:0 0 8px}.np-editor-toolbar .np-limit-alert{display:flex;flex-direction:column;gap:3px;padding:8px 12px;margin:0 0 8px;background:#fff0e8;border:1px solid #d88970;border-left:5px solid #b54436;border-radius:8px;color:#7d2e24;font-size:13px}.np-editor-toolbar .np-limit-alert[hidden]{display:none}.np-editor-toolbar .np-limit-alert strong{font-size:14px}.np-editor-toolbar .np-plan-tools{margin:0}.np-add-control{display:flex;align-items:end;gap:7px;padding:4px 8px;background:#f7faf5;border:1px solid #cbd8ce;border-radius:8px}.np-add-control .np-field{min-width:155px;font-size:12px}.np-add-control input{width:75px;padding:5px 7px!important}.np-add-control .btn{white-space:nowrap}
-.np-drive-cell{display:flex;flex-direction:column;gap:2px;line-height:1.15}.np-drive-cell strong{font-size:12px}.np-limit-badge{display:block;color:#912e22;font-size:10px;font-weight:800;line-height:1.2;white-space:normal}.np-list-stop-overlimit .np-list-grid{background:#fff2ec;border-left:4px solid #b54436}.np-list-stop-overlimit .np-over-limit strong{color:#912e22}.np-limit-alert~.np-plan-tools .np-add-control{flex-wrap:wrap}
+.np-editor-toolbar{position:sticky;top:var(--np-editor-header-height,100px);z-index:8;background:#faf9f4;padding:0 0 9px}.np-editor-toolbar .np-summary{margin:0;padding:5px 0 8px}.np-editor-toolbar .np-status{margin:0 0 8px}.np-editor-toolbar .np-plan-tools{margin:0}.np-add-control{display:flex;align-items:end;gap:7px;padding:4px 8px;background:#f7faf5;border:1px solid #cbd8ce;border-radius:8px}.np-add-control .np-field{min-width:155px;font-size:12px}.np-add-control input{width:75px;padding:5px 7px!important}.np-add-control .btn{white-space:nowrap}
+.np-drive-cell{display:flex;flex-direction:column;gap:2px;line-height:1.15}.np-drive-cell strong{font-size:12px}.np-limit-badge{display:block;color:#912e22;font-size:10px;font-weight:800;line-height:1.2;white-space:normal}.np-list-stop-overlimit .np-list-grid{background:#fff2ec;border-left:4px solid #b54436}.np-list-stop-overlimit .np-over-limit strong{color:#912e22}
 .np-trip-parameters{margin:0 0 12px;padding:10px 12px;background:#f5f8f2;border:1px solid #cbd8ce;border-radius:10px}.np-trip-parameters>summary{cursor:pointer;font-weight:750;color:#173c32}.np-trip-parameters>p{margin:5px 0 10px}.np-param-grid{display:grid;grid-template-columns:repeat(2,minmax(180px,1fr));gap:12px}.np-param-grid .np-field input{max-width:220px}
 @media(max-width:650px){.np-param-grid{grid-template-columns:1fr}}
 
 .np-address-search{margin:10px 0;padding:10px;background:#fffdf8;border:1px solid #cbd8ce;border-radius:8px}.np-address-search>.btn{margin-top:8px}
-
-.np-campground-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  padding: 0 12px 10px;
-  margin: 0;
-  color: #40574c;
-  font-size: .8rem;
-}
 
 .np-stop-search-actions{display:flex;align-items:stretch;flex-wrap:wrap;gap:8px;margin:8px 0 12px}
 .np-stop-search-actions .btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;max-width:100%;min-width:0;text-align:center}
 .np-stop-search-actions .btn small{font-size:.82em;font-weight:500;max-width:100%;overflow-wrap:anywhere}
 .np-stop-search-actions .btn[aria-pressed="true"]{outline:2px solid #4f7f65;outline-offset:1px}
 @media(max-width:560px){.np-stop-search-actions .btn{flex:1 1 125px}}
+
+/* Keep the itinerary and its controls in view across desktop widths. */
+.np-itinerary-editor {
+  --np-editor-header-height: 55px;
+  --np-editor-sticky-height: 106px;
+  scroll-padding-top: calc(var(--np-editor-sticky-height) + 48px);
+}
+.np-itinerary-editor .np-head {
+  z-index: 9;
+  padding: 7px clamp(12px, 2vw, 32px);
+}
+.np-itinerary-editor .np-editor-brand {flex-wrap: nowrap; gap: 9px}
+.np-itinerary-editor .np-editor-brand img {width: 40px; height: 40px; border-radius: 9px}
+.np-itinerary-editor .np-editor-brand h2 {
+  width: auto;
+  padding: 0 0 0 9px;
+  border-left: 1px solid #cad5c9;
+  font-size: 1.15rem;
+}
+.np-editor-wrap {max-width: 1800px; padding: 8px clamp(12px, 2vw, 32px) 22px}
+.np-editor-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+.np-editor-toolbar-row .np-summary {
+  flex: 1 1 270px;
+  min-width: 0;
+  gap: 2px 12px;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.np-editor-toolbar-row .np-summary strong {font-size: 1.125rem}
+.np-editor-toolbar-row .np-summary span {font-size: .875rem}
+.np-editor-toolbar-row .np-plan-tools {background: transparent; padding: 0}
+.np-editor-toolbar-row .btn {font-size: .875rem}
+.np-editor-toolbar-row .np-add-control {align-items: center}
+.np-editor-toolbar-row .np-add-control .np-field {
+  min-width: 0;
+  flex-direction: row;
+  align-items: center;
+}
+.np-editor-toolbar-row .np-add-control input {width: 58px}
+.np-editor-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px 10px;
+  margin-bottom: 12px;
+}
+.np-editor-settings > * {margin: 0; min-width: 0; padding: 6px 10px; font-size: .875rem}
+.np-editor-settings > details[open],
+.np-editor-settings > .np-limit-alert:has(details[open]) {flex-basis: 100%}
+.np-editor-settings .np-limit-alert {
+  background: #fff0e8;
+  border: 1px solid #d88970;
+  border-radius: 8px;
+  color: #7d2e24;
+}
+.np-editor-settings .np-param-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+  align-items: end;
+}
+.np-editor-settings .np-field input {width: 100%; max-width: none; box-sizing: border-box}
+.np-compact-plan {
+  grid-template-columns: minmax(0, 1fr) minmax(255px, 27%);
+  align-items: start;
+  gap: 14px;
+}
+.np-compact-plan .np-map-column {min-width: 0; top: var(--np-editor-sticky-height)}
+.np-compact-plan .np-map {height: min(55vh, 470px); min-height: 250px}
+.np-map-column > .np-muted {margin: 5px 0 0}
+.np-stop-list {min-width: 0}
+.np-list-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(112px, 1fr) 62px 88px 104px 108px;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  border-inline: 1px solid transparent;
+}
+.np-list-heading {top: var(--np-editor-sticky-height); z-index: 5}
+.np-list-grid > :first-child {overflow-wrap: anywhere}
+.np-list-grid > span,
+.np-drive-cell strong,
+.np-stop-toggle {font-size: .875rem}
+.np-list-grid input {width: 52px; padding: 5px}
+.np-order {display: flex; align-items: center; gap: 3px; flex-wrap: nowrap}
+.np-order .btn,
+.np-order .np-drag-handle {
+  display: grid;
+  place-items: center;
+  flex: 0 0 32px;
+  min-height: 32px;
+  padding: 0;
+  line-height: 1;
+}
+.np-list-stop-overlimit > .np-list-grid {border-left: 1px solid transparent; box-shadow: inset 4px 0 #b54436}
+.np-stop-detail {padding: 12px}
+.np-stop-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
+  gap: 12px 20px;
+}
+.np-stop-detail-grid h4 {margin: 0 0 6px}
+.np-stop-detail-grid p {margin: 7px 0; line-height: 1.4}
+.np-stop-place-actions {display: flex; flex-wrap: wrap; align-items: center; gap: 6px}
+.np-stop-detail-grid .btn {padding: 5px 8px; font-size: .8125rem; border-radius: 6px}
+.np-stop-detail-grid .np-field {gap: 4px}
+.np-stop-detail-grid .np-field input,
+.np-stop-detail-grid .np-field select {padding: 5px 7px}
+.np-stop-detail-grid .np-inline {align-items: end}
+.np-stop-detail-grid .np-attractions {margin: 6px 0}
+.np-stop-detail-grid a {font-size: .875rem; overflow-wrap: anywhere}
+.np-stop-detail-grid textarea {display: block; margin: 8px 0; min-height: 52px; padding: 7px}
+.np-stop-stay > .np-inline:last-child {margin-top: 8px}
+
+@media (max-width: 1099px) {
+  .np-compact-plan {grid-template-columns: minmax(0, 1fr)}
+  .np-compact-plan .np-map-column {position: static}
+  .np-compact-plan .np-map {height: 300px}
+}
+@media (max-width: 690px) {
+  .np-itinerary-editor .np-editor-brand-name {display: none}
+  .np-itinerary-editor .np-editor-brand h2 {padding: 0; border: 0; font-size: 1rem}
+  .np-editor-toolbar-row .np-summary {flex-basis: 100%}
+  .np-list-grid {
+    grid-template-columns: minmax(72px, 1.4fr) minmax(44px, .65fr) minmax(52px, 1fr) minmax(54px, 1fr);
+    gap: 4px 7px;
+  }
+  .np-list-heading {display: none}
+  .np-list-stop > .np-list-grid > :first-child {grid-column: 1 / -1; grid-row: 1; padding-right: 110px}
+  .np-list-stop .np-order {grid-column: 3 / -1; grid-row: 1; justify-self: end}
+  .np-list-dates::before, .np-list-nights::before, .np-list-cost::before, .np-list-stop .np-drive-cell::before {
+    display: block;
+    color: #40574c;
+    font-size: .75rem;
+    font-weight: 600;
+  }
+  .np-list-dates::before {content: 'Dates'}
+  .np-list-nights::before {content: 'Nights'}
+  .np-list-cost::before {content: 'Stay cost'}
+  .np-list-stop .np-drive-cell::before {content: 'Drive'}
+  .np-list-grid input {width: 44px}
+  .np-endpoint > strong {grid-column: 1 / -1}
+  .np-endpoint > :is(:nth-child(3), :nth-child(4), :nth-child(6)) {display: none}
+  .np-endpoint .np-drive-cell {grid-column: 4}
+}
+@media (max-width: 360px) {
+  .np-stop-place-actions {gap: 4px}
+  .np-stop-place-actions .btn {padding-inline: 5px; font-size: .75rem}
+  .np-list-grid {line-height: 1.25}
+}
