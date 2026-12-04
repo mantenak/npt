@@ -76,6 +76,10 @@ async function attractionCandidates(point,radius=50,term=''){
  const rows=await query(request.order('name').limit(500));
  return rankAttractions(rows.filter(place=>C.miles(point,C.point(place))<=radius),term,point);
 }
+window.nptNearbyActivities=async (center,radius,term)=>{
+ const places=await attractionCandidates(center,radius,term);
+ return places.map(place=>({...place,miles:C.miles(center,C.point(place))})).sort((a,b)=>a.miles-b.miles);
+};
 window.openNptPlanner=async function(trip=null){
  if(!window.nptCloud?.signedIn()){window.startWizard();return;}
  window.closeNptWalk?.();window.showHome?.();

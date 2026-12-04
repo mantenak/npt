@@ -254,6 +254,156 @@
       article.append(line,panel);table.append(article);
     }
   }
+  function campgroundActivities(trip,stay,details,host){
+    const activityName=activity=>typeof activity==="string"?activity:activity?.name;
+    const segmentIndex=trip.segments.findIndex(segment=>String(segment.sequence)===String(stay.segment)&&segment.campground===stay.name);
+    const segment=trip.segments[segmentIndex];
+    const planner=trip.preferences?.planner;
+    const plannerStop=segmentIndex>=0?planner?.stops?.[segmentIndex]:null;
+    const savedActivities=plannerStop?.activities??segment?.reservationActivities;
+    const byName=new Map((savedActivities||[]).map(activity=>[activityName(activity),activity]));
+    const dates=trip.days.slice(stay.first,stay.last+1);
+    const center=point(segment?.mapPoint)||point(details.mapPoint)||point(stay.day.mapPoint);
+    const unowned=dates.map(day=>(day.activities||[]).filter(activity=>savedActivities&&!byName.has(activityName(activity))));
+    let selected=dates.flatMap((day,offset)=>(day.activities||[]).flatMap(activity=>{
+      const name=activityName(activity);
+      return name&&(!savedActivities||byName.has(name))?[{day:offset,activity:byName.get(name)||activity}]:[];
+    }));
+    (savedActivities||[]).forEach(activity=>{
+      if(!selected.some(entry=>activityName(entry.activity)===activityName(activity))) selected.push({day:0,activity});
+    });
+    const dayLabel=(day,index)=>formatDate(trip.startDate,day.dayNumber||stay.first+index+1)||"Day "+(day.dayNumber||stay.first+index+1);
+    let savedNames=new Set(selected.map(entry=>activityName(entry.activity)));
+    let saving=false;
+    const list=el("div",undefined,{class:"npt-camp-activity-list"});
+    const results=el("div",undefined,{class:"npt-camp-activity-results","aria-live":"polite"});
+    const feedback=el("p","",{role:"status"});
+    const save=button("Save activities",async()=>{
+      saving=true;
+      host.querySelectorAll("button,select,input").forEach(control=>control.disabled=true);
+      feedback.textContent="Saving activities…";
+      try{
+        const activityDays=dates.map((_,index)=>selected.filter(entry=>entry.day===index).map(entry=>activityName(entry.activity)));
+        const itinerary=trip.days.map((day,index)=>{
+          if(index<stay.first||index>stay.last) return day;
+          const offset=index-stay.first;
+          return {...day,activities:[...unowned[offset],...activityDays[offset]]};
+        });
+        const activities=[...new Map(selected.map(({activity})=>[activityName(activity),
+          typeof activity==="string"?{name:activity,id:"saved-"+activity}:activity])).values()];
+        const preferences={...trip.preferences};
+        const currentNames=new Set(activities.map(activity=>activity.name));
+        if(preferences.reservationStatuses){
+          const stopId=segment?(segment.reservationId||"stop-"+(segment.sequence??segmentIndex+1)):"day-"+(stay.first+1);
+          preferences.reservationStatuses={...preferences.reservationStatuses};
+          for(const name of savedNames){
+            if(!currentNames.has(name)) delete preferences.reservationStatuses[JSON.stringify([stopId,"Attraction",name])];
+          }
+        }
+        if(plannerStop){
+          const stops=planner.stops.slice();
+          const options=[...new Map([...(plannerStop.options||[]),...activities].map(activity=>[activityName(activity),activity])).values()];
+          stops[segmentIndex]={...plannerStop,activities,options,activityDays};
+          preferences.planner={...planner,stops};
+        }
+        const patch={itinerary,preferences};
+        if(segment){
+          const routeSegments=trip.segments.slice();
+          routeSegments[segmentIndex]={...segment,reservationActivities:activities.map(activity=>({
+            name:activity.name,url:activity.official_url||activity.url
+          }))};
+          patch.route_segments=routeSegments;
+        }
+        await window.saveNptStay(trip,patch);
+        savedNames=currentNames;
+        feedback.textContent="Activities saved for this stay.";
+      }catch(error){
+        feedback.textContent=error.message||"Could not save activities.";
+      }finally{
+        saving=false;
+        host.querySelectorAll("button,select,input").forEach(control=>control.disabled=false);
+        save.disabled=feedback.textContent==="Activities saved for this stay.";
+      }
+    });
+    save.classList.add("primary");
+    save.disabled=true;
+    function update(){
+      paintSelected();
+      paintResults();
+      save.disabled=false;
+      feedback.textContent="";
+    }
+    function paintSelected(){
+      list.replaceChildren();
+      if(!selected.length) list.append(el("p","No activities planned for this stay."));
+      for(const entry of selected){
+        const name=activityName(entry.activity);
+        const row=el("div",undefined,{class:"npt-camp-activity-row"});
+        const day=el("select",undefined,{"aria-label":"Day for "+name});
+        dates.forEach((date,index)=>day.append(el("option",dayLabel(date,index),{value:String(index)})));
+        day.value=String(entry.day);
+        day.onchange=()=>{
+          entry.day=Number(day.value);
+          save.disabled=false;
+          feedback.textContent="";
+        };
+        const remove=button("Remove",()=>{selected=selected.filter(item=>item!==entry);update();});
+        remove.setAttribute("aria-label","Remove "+name);
+        row.append(el("strong",name),day,remove);
+        list.append(row);
+      }
+    }
+    let matches=null, request=0;
+    function paintResults(){
+      if(matches===null) return;
+      results.replaceChildren();
+      if(!matches.length){results.append(el("p","No matching park activities within that distance."));return;}
+      for(const activity of matches.slice(0,24)){
+        const row=el("div",undefined,{class:"npt-camp-activity-row"});
+        const info=el("div");
+        const label=[activity.npt_parks?.name,activity.attraction_type,activity.miles.toFixed(1)+" mi straight-line"].filter(Boolean).join(" · ");
+        info.append(el("strong",activity.name),el("small",label));
+        if(activity.official_url?.startsWith("https://")){
+          info.append(el("a","Official details",{href:activity.official_url,target:"_blank",rel:"noopener noreferrer"}));
+        }
+        const added=selected.some(entry=>activityName(entry.activity)===activity.name);
+        if(added) row.append(info,el("span","Added"));
+        else{
+          const add=button("Add",()=>{if(!saving){selected.push({day:0,activity});update();}});
+          add.setAttribute("aria-label","Add "+activity.name);
+          row.append(info,add);
+        }
+        results.append(row);
+      }
+    }
+    host.append(el("h4","Activities at this stay"),list);
+    if(center){
+      const form=el("form",undefined,{class:"npt-camp-activity-search"});
+      const search=el("input",undefined,{type:"search",placeholder:"Search trails and attractions","aria-label":"Activity name"});
+      const radius=el("select",undefined,{"aria-label":"Search radius from campground"});
+      [15,30,50].forEach(miles=>radius.append(el("option",miles+" miles",{value:String(miles)})));
+      radius.value="30";
+      const submit=el("button","Search nearby",{class:"btn",type:"submit"});
+      form.append(search,radius,submit);
+      form.onsubmit=async event=>{
+        event.preventDefault();
+        const token=++request;
+        matches=null;
+        results.textContent="Searching nearby park activities…";
+        try{
+          const found=await window.nptNearbyActivities(center,Number(radius.value),search.value.trim());
+          if(token!==request||!host.isConnected) return;
+          matches=found;
+          paintResults();
+        }catch{
+          if(token===request) results.textContent="Activity search is unavailable. Try again.";
+        }
+      };
+      host.append(form,results);
+    }else host.append(el("p","Nearby search needs a map location for this campground."));
+    host.append(save,feedback);
+    paintSelected();
+  }
   window.renderNptStays=(box,trip,mode)=>{
     if(mode==="reservations"){renderReservations(box,trip);return;}
     const stays=getStays(trip);
@@ -269,12 +419,23 @@
       top.append(label);
       if(mode==="campgrounds"&&window.nptCanEdit?.()){
         const edit=button("Find a replacement",()=>{
-          const existing=card.querySelector("form");
+          const existing=card.querySelector(".npt-replace");
           if(existing){existing.remove();edit.setAttribute("aria-expanded","false");return;}
           replaceEditor(trip,stay,card);edit.setAttribute("aria-expanded","true");
         });
         edit.setAttribute("aria-expanded","false");
-        top.append(edit);
+        const actions=el("div",undefined,{class:"npt-camp-activity-actions"});
+        const activities=button("Manage activities",()=>{
+          const panel=card.querySelector(".npt-camp-activities");
+          if(panel){panel.hidden=!panel.hidden;activities.setAttribute("aria-expanded",String(!panel.hidden));return;}
+          const host=el("section",undefined,{class:"npt-camp-activities"});
+          card.append(host);
+          campgroundActivities(trip,stay,details,host);
+          activities.setAttribute("aria-expanded","true");
+        });
+        activities.setAttribute("aria-expanded","false");
+        actions.append(activities,edit);
+        top.append(actions);
       }
       card.append(top);
       const details=trip.campgrounds.find(c=>c.name===stay.name&&c.location===stay.day.location)||

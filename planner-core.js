@@ -43,6 +43,21 @@ function fromTrip(trip){
  if(!stops.length)throw Error('This trip has no route stops to edit.');
  return {version:2,legacyRoutingUnchanged:true,legacyTrip:JSON.parse(JSON.stringify(trip)),basics:{name:trip.name,date:trip.startDate||'',days:trip.length,start:{name:trip.startLocation,point:pt(trip.preferences?.mapStart)||[stops[0].park.latitude,stops[0].park.longitude]},end:{name:trip.endLocation,point:pt(trip.preferences?.mapEnd)||[stops.at(-1).park.latitude,stops.at(-1).park.longitude]},vehicle:trip.vehicle||{type:'car'},distance:trip.preferences?.preferredDriveMiles||250,hours:trip.preferences?.maxDriveHours||null},stops,route:null};
 }
+function activitiesForNights(stop,activities){
+ const nights=stop.nights;
+ const names=activities.map(a=>a.name);
+ const previous=stop.activityDays;
+ if(!previous){
+  if(stop.legacyDays?.length===nights&&JSON.stringify(names)===JSON.stringify([...new Set(stop.legacyDays.flatMap(d=>d.activities||[]))])){
+   return stop.legacyDays.map(day=>day.activities||[]);
+  }
+  return Array.from({length:nights},(_,night)=>names.filter((_,i)=>i%nights===night));
+ }
+ const planned=Array.from({length:nights},(_,night)=>(previous[night]||[]).filter(name=>names.includes(name)));
+ const assigned=new Set(planned.flat());
+ names.forEach((name,i)=>{if(nights&&!assigned.has(name))planned[i%nights].push(name);});
+ return planned;
+}
 function buildTrip(model){
  const {basics,stops}=model;let dayNumber=1;const days=[],segments=[],campgrounds=[];let pendingActivities=[];
  stops.forEach((s,i)=>{
@@ -54,7 +69,8 @@ function buildTrip(model){
    reservationPark:parkName(s.park)||s.activities?.find(a=>a.npt_parks?.name)?.npt_parks.name||'',
    reservationActivities:activities.map(a=>({name:a.name,url:a.official_url})),park:s.park.name,location:loc,campground:cg,hookups:h,nights:s.nights,mapPoint,driveFrom:prev,driveTo:cg||s.park.name,driveMiles:leg?Math.round(leg.distance/1609.344):null,driveMinutes:leg?Math.round(leg.duration/60):null,notes,nightlyCost:s.nightlyCost??null,costCurrency:s.costCurrency||"USD",stayCost:s.nightlyCost==null?null:s.nightlyCost*s.nights,catalogParkId:s.park.id,catalogCampgroundId:c?.id||null});
   if(s.nights===0){pendingActivities.push(...activities.map(a=>a.name));}
-  for(let n=0;n<s.nights;n++){const planned=s.legacyDays?.length===s.nights&&JSON.stringify(activities.map(a=>a.name))===JSON.stringify([...new Set(s.legacyDays.flatMap(d=>d.activities||[]))])?s.legacyDays[n].activities:activities.filter((a,j)=>j%s.nights===n).map(a=>a.name);days.push({...s.legacyDays?.[n],dayNumber:dayNumber++,segmentNumber:seq,park:s.park.name,location:loc,campground:cg,hookups:h,activities:n===0?[...pendingActivities,...planned]:(planned||[]),driveFrom:n===0?prev:'',driveTo:n===0?cg||s.park.name:'',driveMiles:n===0&&leg?Math.round(leg.distance/1609.344):null,driveMinutes:n===0&&leg?Math.round(leg.duration/60):null,notes:[s.legacyDays?.[n]?.notes,notes].filter(Boolean).join(" ")});if(n===0)pendingActivities=[];}
+  const activityDays=activitiesForNights(s,activities);
+  for(let n=0;n<s.nights;n++){const planned=activityDays[n];days.push({...s.legacyDays?.[n],dayNumber:dayNumber++,segmentNumber:seq,park:s.park.name,location:loc,campground:cg,hookups:h,activities:n===0?[...pendingActivities,...planned]:(planned||[]),driveFrom:n===0?prev:'',driveTo:n===0?cg||s.park.name:'',driveMiles:n===0&&leg?Math.round(leg.distance/1609.344):null,driveMinutes:n===0&&leg?Math.round(leg.duration/60):null,notes:[s.legacyDays?.[n]?.notes,notes].filter(Boolean).join(" ")});if(n===0)pendingActivities=[];}
   if(c&&!campgrounds.some(x=>c.id?x.catalogId===c.id:x.name===c.name))campgrounds.push({...c.legacy,catalogId:c.id,name:c.name,park:s.park.name,location:loc,hookups:h,mapPoint,bookingURL:c.reservation_url||c.official_url,officialURL:c.official_url,maxRVFeet:c.max_rv_length_ft,maxTrailerFeet:c.max_trailer_length_ft,reservationNotes:c.reservation_notes||'Check the official booking page for dates and availability.',reserved:c.legacy?.reserved||false,availabilityStatus:c.legacy?.availabilityStatus||'Unverified'});
  });
  if(pendingActivities.length&&days.length)days.at(-1).activities=[...(days.at(-1).activities||[]),...pendingActivities];

@@ -96,3 +96,34 @@
   .npt-reservation-park {grid-column: 1 / -1}
   .npt-reservation-status-cell select {max-width: 100%}
 }
+
+.npt-camp-activity-actions, .npt-camp-activity-search {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.npt-camp-activities {border-top: 1px solid #d6dfd3; margin-top: 10px; padding-top: 10px}
+.npt-camp-activities[hidden] {display: none}
+.npt-camp-activities h4 {margin: 0 0 6px}
+.npt-camp-activity-search {margin: 10px 0}
+.npt-camp-activity-search input {flex: 1 1 180px; min-width: 0}
+.npt-camp-activities :is(input, select) {
+  padding: 6px 8px;
+  border: 1px solid #bdcbc2;
+  border-radius: 6px;
+  background: #fff;
+  font: inherit;
+}
+.npt-camp-activity-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 0;
+  border-top: 1px solid #e3e9e1;
+}
+.npt-camp-activity-row > :first-child {flex: 1 1 180px}
+.npt-camp-activity-row small, .npt-camp-activity-row a {display: block; font-size: .8125rem}
+.npt-camp-activity-results {margin-bottom: 8px; max-height: 320px; overflow: auto}
+.npt-camp-activities [role="status"]:empty {display: none}
