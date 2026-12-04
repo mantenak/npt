@@ -127,3 +127,17 @@
 .npt-camp-activity-row small, .npt-camp-activity-row a {display: block; font-size: .8125rem}
 .npt-camp-activity-results {margin-bottom: 8px; max-height: 320px; overflow: auto}
 .npt-camp-activities [role="status"]:empty {display: none}
+
+.npt-daily-plan h4 {margin: 0 0 8px}
+.npt-daily-grid {display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px}
+.npt-daily-grid > section {padding: 8px 10px; background: #f5f7f0; border-radius: 8px; overflow-wrap: anywhere}
+.npt-daily-grid h5 {margin: 0 0 4px; font-size: .875rem; color: #40574c}
+.npt-daily-grid p {margin: 3px 0}
+.npt-daily-grid ul {margin: 0; padding-left: 18px}
+.npt-daily-grid li + li {margin-top: 4px}
+.npt-daily-grid .smalltag {margin-left: 6px}
+.npt-daily-notes {margin-top: 8px}
+.npt-daily-notes summary {cursor: pointer; color: #40574c; font-weight: 650}
+@media (max-width: 700px) {
+  .npt-daily-grid {grid-template-columns: minmax(0, 1fr)}
+}

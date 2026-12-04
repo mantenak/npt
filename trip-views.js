@@ -310,7 +310,8 @@
         if(segment){
           const routeSegments=trip.segments.slice();
           routeSegments[segmentIndex]={...segment,reservationActivities:activities.map(activity=>({
-            name:activity.name,url:activity.official_url||activity.url
+            name:activity.name,url:activity.official_url||activity.url,
+            mustSee:Boolean(activity.mustSee||activity.must_see||activity.metadata?.must_see)
           }))};
           patch.route_segments=routeSegments;
         }
@@ -451,6 +452,76 @@
       }
       box.append(card);
     });
+  };
+  window.renderNptDailyPlan=(article,trip,day,index)=>{
+    const dayNumber=day.dayNumber||index+1;
+    const date=formatDate(trip.startDate,dayNumber);
+    const segments=trip.segments||[];
+    const segmentIndex=day.segmentNumber==null?-1:segments.findIndex(segment=>String(segment.sequence)===String(day.segmentNumber));
+    const segment=segments[segmentIndex];
+    article.classList.add("npt-daily-plan");
+    article.append(el("h4",["Day "+dayNumber,date,day.park].filter(Boolean).join(" · ")));
+    const grid=el("div",undefined,{class:"npt-daily-grid"});
+    function section(title){
+      const column=el("section");
+      column.append(el("h5",title));
+      grid.append(column);
+      return column;
+    }
+
+    const travel=section("Travel");
+    const from=day.driveFrom,to=day.driveTo;
+    if(from||to||day.driveMiles!=null||day.driveMinutes!=null){
+      if(from||to) travel.append(el("p",[from,to].filter(Boolean).join(" → ")));
+      const distance=day.driveMiles!=null?Math.round(day.driveMiles)+" mi":null;
+      const mins=day.driveMinutes==null?null:Math.round(day.driveMinutes);
+      const time=mins==null?null:[mins>=60?Math.floor(mins/60)+" hr":null,
+        mins%60||mins<60?mins%60+" min":null].filter(Boolean).join(" ");
+      travel.append(el("p",[distance,time].filter(Boolean).join(" · ")||"Drive estimate unavailable",{class:"np-muted"}));
+    }else travel.append(el("p","No drive scheduled."));
+
+    const stop=section(day.campground?"Campground":"Stop");
+    stop.append(el("strong",day.campground||day.park||day.location||to||"No stop listed"));
+    const details=day.campground?findDetailedCampground(trip,{...segment,campground:day.campground,park:day.park,location:day.location}):null;
+    const location=day.location||details?.location;
+    if(location&&location!==(day.campground||day.park)) stop.append(el("p",location));
+    const facts=[day.hookups||details?.hookups,details?.maxTrailerFeet?details.maxTrailerFeet+" ft max trailer":null,
+      day.nightsSinceFullHookup!=null?"Night "+day.nightsSinceFullHookup+" since full hookups":null].filter(Boolean);
+    if(facts.length) stop.append(el("p",facts.join(" · "),{class:"np-muted"}));
+    if(details){
+      const url=bookingLink(details);
+      if(url) stop.append(el("a","Campground booking website",{href:url,target:"_blank",rel:"noopener noreferrer"}));
+    }
+
+    const planned=section("Planned attractions");
+    const activities=day.activities||[];
+    if(!activities.length) planned.append(el("p","No attractions planned."));
+    else{
+      const list=el("ul");
+      const model=trip.preferences?.planner;
+      for(const activity of activities){
+        const name=typeof activity==="string"?activity:activity?.name;
+        if(!name) continue;
+        const catalog=typeof activity==="object"?activity:
+          model?.stops?.[segmentIndex]?.activities?.find(item=>item.name===name)||
+          segment?.reservationActivities?.find(item=>item.name===name)||
+          (model?.stops||[]).flatMap(item=>item.activities||[]).find(item=>item.name===name)||
+          segments.flatMap(item=>item.reservationActivities||[]).find(item=>item.name===name);
+        const item=el("li");
+        const url=catalog?.official_url||catalog?.url;
+        item.append(url?.startsWith("https://")?
+          el("a",name,{href:url,target:"_blank",rel:"noopener noreferrer"}):el("span",name));
+        if(catalog?.mustSee||catalog?.must_see||catalog?.metadata?.must_see) item.append(el("small","Must-see",{class:"smalltag"}));
+        list.append(item);
+      }
+      planned.append(list);
+    }
+    article.append(grid);
+    if(day.notes){
+      const notes=el("details",undefined,{class:"npt-daily-notes"});
+      notes.append(el("summary","Day notes"),el("p",day.notes));
+      article.append(notes);
+    }
   };
   let active=null, leafletPromise;
   function leaflet(){

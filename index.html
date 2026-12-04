@@ -42,7 +42,7 @@
 .homeactions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
 .topactions #nptAccountBtn{display:block}
 </style>
-<link rel="stylesheet" href="./trip-views.css?v=campground-activities-1">
+<link rel="stylesheet" href="./trip-views.css?v=daily-plan-1">
 <link rel="stylesheet" href="./planner.css?v=trip-reservations-1">
 <link rel="stylesheet" href="./catalog-admin.css?v=catalog-manager-11">
 </head>
@@ -297,9 +297,7 @@ function renderDetails(){
    if(detailMode==="stops"){
     article.innerHTML='<div class="compactrow"><div class="seq">'+(e.sequence||i+1)+'</div><div><h4>'+esc(e.park)+'</h4><p>'+esc(e.location)+' · '+esc(e.campground)+'</p><p>'+esc(e.notes)+'</p><div class="staymeta"><span class="smalltag">'+e.nights+' night'+(e.nights===1?"":"s")+'</span><span class="smalltag">'+esc(e.hookups)+'</span></div></div><span class="smalltag warn">'+(e.driveMiles===null?"Travel TBD":e.driveMiles+" mi*")+'</span></div>';
    }else if(detailMode==="days"){
-    const acts=(e.activities||[]).map(a=>'<li>'+esc(a)+'</li>').join("");
-    const driving=e.driveFrom?'<p><strong>Drive:</strong> '+esc(e.driveFrom)+' → '+esc(e.driveTo)+(e.driveMiles!=null?" · "+e.driveMiles+" planned mi*":"")+'</p>':"";
-    article.innerHTML='<h4>Day '+e.dayNumber+' · '+esc(e.park)+'</h4><p>'+esc(e.location)+' · '+esc(e.campground||"Return home")+'</p>'+driving+'<ul>'+acts+'</ul><div class="staymeta"><span class="smalltag">'+esc(e.hookups||"Travel day")+'</span>'+(e.nightsSinceFullHookup!=null?'<span class="smalltag">Night '+e.nightsSinceFullHookup+' since FHU</span>':"")+'</div><p>'+esc(e.notes)+'</p>';
+    window.renderNptDailyPlan(article,t,e,selectedDayIndex);
    }else{
     article.innerHTML='<h4>'+esc(e.name)+'</h4><p>'+esc(e.park)+' · '+esc(e.location)+'</p><div class="staymeta"><span class="smalltag">'+esc(e.hookups)+'</span><span class="smalltag warn">Availability unverified</span><span class="smalltag warn">Security incidents unverified</span></div><p>'+esc(e.reservationNotes)+'</p><p>'+esc(e.notes)+'</p>';
    }
@@ -337,10 +335,10 @@ const isAuthCallback = /[?&](code|error|error_code)=/.test(location.search)
 if (!isAuthCallback && !checkShared() && !location.hash.startsWith("#public=") && !location.hash.startsWith("#unlisted=")) showHome();
 </script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.76.1" defer></script>
-<script src="./trip-views.js?v=campground-activities-1" defer></script>
+<script src="./trip-views.js?v=daily-plan-1" defer></script>
 <script src="./cloud.js?v=trip-reservations-1" defer></script>
 <script src="./catalog-admin.js?v=catalog-manager-14" defer></script>
-<script src="./planner-core.js?v=campground-activities-1" defer></script>
+<script src="./planner-core.js?v=daily-plan-1" defer></script>
 <script src="./planner.js?v=campground-activities-1" defer></script>
 </body>
 </html>
