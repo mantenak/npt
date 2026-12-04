@@ -738,8 +738,11 @@ async function render(){
   if(leg)stay.append(el('p',Math.round(leg.distance/1609.344)+' road miles · '+(leg.duration/3600).toFixed(1)+' driving hours (without breaks)'));
   if(c){
    stay.append(el('p',[c.legacyHookups,campgroundFacts(c,model.basics.vehicle)].filter(Boolean).join(' · ')));
-   const booking=safeURL(c.reservation_url)||safeURL(c.official_url);
-   stay.append(link(booking?'Campground & booking information':'View campground on Google Maps',booking||mapPlaceUrl(c)));
+   const official=safeURL(c.official_url),booking=safeURL(c.reservation_url),links=el('div',null,{class:'np-inline'});
+   if(official)links.append(link('Campground website',official));
+   if(booking&&booking!==official)links.append(link('Booking information',booking));
+   if(!official&&!booking)links.append(link('View campground on Google Maps',mapPlaceUrl(c)));
+   stay.append(links);
    if(c.metadata?.amenities?.length)stay.append(el('p','Listed amenities: '+c.metadata.amenities.join(' · ')));
    if(c.metadata?.maxstay)stay.append(el('p','Maximum stay listed: '+c.metadata.maxstay));
    if(c.metadata?.opening_hours)stay.append(el('p','Hours: '+c.metadata.opening_hours));
