@@ -45,42 +45,65 @@
     dl.append(pair);
     return content;
   }
-  let campgroundAliases;
+  const normalizeCampground=value=>String(value||"").toLowerCase().replace(/[^a-z0-9]/g,"");
   const unknownHookups=value=>!value||/^(?:hookups )?(?:unknown|unverified|not confirmed)$/i.test(value.trim());
-  async function refreshUnknownHookups(saved,stop,apply){
+  const campgroundCatalogCache=new WeakMap();
+  function loadCampgroundCatalog(trip){
+    const cached=campgroundCatalogCache.get(trip);
+    if(cached&&cached.version===trip.updatedAt&&cached.expires>Date.now()) return cached.rows;
     const db=window.nptCloud?.db;
-    const core=window.NptPlannerCore;
-    if(!stop.name||!unknownHookups(saved)||!db||!core) return;
-    try{
-      campgroundAliases??=Promise.resolve(db.from("npt_campgrounds")
-        .select("name,region,latitude,longitude,electric_hookups,water_hookups,sewer_hookups,metadata->aliases,metadata->>address")
-        .not("metadata->aliases","is",null)
-        .abortSignal(AbortSignal.timeout(10000))).then(({data,error})=>{
-          if(error) throw error;
-          return data||[];
-        }).catch(error=>{campgroundAliases=undefined;throw error;});
-      const normalize=value=>String(value||"").toLowerCase().replace(/[^a-z0-9]/g,"");
-      const city=normalize(String(stop.location||"").split(",")[0]);
-      const region=normalize(String(stop.location||"").split(",")[1]);
-      const name=normalize(stop.name);
-      const mapped=point(stop.mapPoint);
-      const matches=(await campgroundAliases).filter(row=>{
-        const aliases=Array.isArray(row.aliases)?row.aliases:[];
-        if(![row.name,...aliases].some(value=>normalize(value)===name)) return false;
-        if(mapped&&row.latitude!=null&&row.longitude!=null){
-          return core.miles(mapped,core.point(row))<=2;
-        }
-        const addressParts=String(row.address||"").split(",");
-        const addressCity=normalize(addressParts.at(-2));
-        const addressRegion=normalize(row.region);
-        return city&&city===addressCity&&(!region||region.length>2||region===addressRegion);
-      });
-      if(matches.length!==1) return;
-      const hookups=core.hookups(matches[0]);
-      if(!unknownHookups(hookups)) apply(hookups);
-    }catch{
-      // Keep the trip's saved value if the catalog is unavailable.
+    if(!db) return Promise.resolve([]);
+    const saved=trip.campgrounds||[],segments=trip.segments||[];
+    const names=[...new Set([...saved.map(c=>c.name),...segments.map(s=>s.campground),...trip.days.map(d=>d.campground)].filter(Boolean))];
+    const ids=[...new Set([...saved.map(c=>c.catalogId),...segments.map(s=>s.catalogCampgroundId)]
+      .filter(id=>typeof id==="string"&&/^[a-f0-9-]{36}$/i.test(id)))];
+    if(!names.length&&!ids.length) return Promise.resolve([]);
+    const select="id,name,region,latitude,longitude,electric_hookups,water_hookups,sewer_hookups,max_rv_length_ft,max_trailer_length_ft,security_review_status,official_url,reservation_url,metadata->aliases,metadata->>address,metadata->>hookups_summary,metadata->>rv_length_summary,npt_parks(name,designation)";
+    const query=()=>db.from("npt_campgrounds").select(select);
+    const requests=[query().not("metadata->aliases","is",null)];
+    for(const [column,values] of [["name",names],["id",ids]]){
+      for(let i=0;i<values.length;i+=25) requests.push(query().in(column,values.slice(i,i+25)));
     }
+    const rows=Promise.allSettled(requests.map(request=>request.abortSignal(AbortSignal.timeout(10000)))).then(results=>{
+      const rows=results.flatMap(result=>result.status==="fulfilled"&&!result.value.error?result.value.data||[]:[]);
+      return [...new Map(rows.map(row=>[row.id,row])).values()];
+    });
+    campgroundCatalogCache.set(trip,{version:trip.updatedAt,expires:Date.now()+15000,rows});
+    return rows;
+  }
+  function matchCampground(rows,stop){
+    const byId=stop.id&&rows.find(row=>row.id===stop.id);
+    if(byId) return byId;
+    const normalize=normalizeCampground,name=normalize(stop.name),core=window.NptPlannerCore;
+    if(!name) return null;
+    const [city,region]=String(stop.location||"").split(",").map(normalize);
+    const savedPark=normalize(stop.park);
+    const matches=rows.filter(row=>{
+      const aliases=Array.isArray(row.aliases)?row.aliases:[];
+      if(![row.name,...aliases].some(value=>normalize(value)===name)) return false;
+      if(stop.mapPoint&&row.latitude!=null&&row.longitude!=null){
+        return core.miles(stop.mapPoint,core.point(row))<=2;
+      }
+      if(savedPark&&savedPark===normalize(row.npt_parks?.name)) return true;
+      const addressCity=normalize(String(row.address||"").split(",").at(-2));
+      const candidateCity=addressCity?city===addressCity:normalize(row.name).startsWith(city);
+      return Boolean(city&&candidateCity&&(!region||region.length>2||region===normalize(row.region)));
+    });
+    return matches.length===1?matches[0]:null;
+  }
+  function catalogHookups(catalog,saved){
+    if(!catalog) return saved||"Hookups unknown";
+    if(catalog.hookups_summary) return catalog.hookups_summary;
+    if(catalog.electric_hookups===true&&catalog.water_hookups===false&&catalog.sewer_hookups===false) return "Electric only";
+    const verified=window.NptPlannerCore.hookups(catalog);
+    return unknownHookups(verified)?saved||verified:verified;
+  }
+  function campgroundPark(saved,segment,catalog){
+    const core=window.NptPlannerCore;
+    return core.parkName({name:segment?.park,id:segment?.catalogParkId})||
+      core.parkName({name:saved})||
+      (["national_park","national_park_canada","state_park"].includes(catalog?.npt_parks?.designation)
+        ?catalog.npt_parks.name:"Travel Day");
   }
   function bookingLink(details){
     if(details.bookingURL){
@@ -447,6 +470,7 @@
   window.renderNptStays=(box,trip,mode)=>{
     if(mode==="reservations"){renderReservations(box,trip);return;}
     const stays=getStays(trip);
+    const catalogRows=loadCampgroundCatalog(trip);
     if(!stays.length){box.append(el("p","No overnight stays are planned yet."));return;}
     stays.forEach(stay=>{
       const card=el("article",undefined,{class:"dayitem npt-stay"});
@@ -455,7 +479,8 @@
       const from=stay.day.dayNumber||stay.first+1;
       const to=trip.days[stay.last].dayNumber||stay.last+1;
       const nights=stay.last-stay.first+1;
-      label.append(el("h4",stay.name),el("p",`Day${from===to?" "+from:"s "+from+"–"+to} · ${nights} night${nights===1?"":"s"}`));
+      const title=el("h4",stay.name);
+      label.append(title,el("p",`Day${from===to?" "+from:"s "+from+"–"+to} · ${nights} night${nights===1?"":"s"}`));
       top.append(label);
       if(mode==="campgrounds"&&window.nptCanEdit?.()){
         const edit=button("Find a replacement",()=>{
@@ -481,21 +506,35 @@
       const details=trip.campgrounds.find(c=>c.name===stay.name&&c.location===stay.day.location)||
         trip.campgrounds.find(c=>c.name===stay.name)||{};
       const fields=el("dl",undefined,{class:"npt-stay-fields"});
-      dataRow(fields,"Park",stay.day.park);
-      dataRow(fields,"Location",details.location||stay.day.location);
-      const savedHookups=unknownHookups(stay.day.hookups)?details.hookups||stay.day.hookups:stay.day.hookups;
-      const hookupsCell=dataRow(fields,"Hookups",savedHookups||"Hookups unknown");
+      const security=el("p");
       const segment=stay.segment==null?null:trip.segments?.find(item=>String(item.sequence)===String(stay.segment));
-      refreshUnknownHookups(savedHookups,{
-        name:stay.name,location:details.location||stay.day.location,
-        mapPoint:point(segment?.mapPoint)||point(details.mapPoint)||point(stay.day.mapPoint)
-      },hookups=>{hookupsCell.textContent=hookups;});
-      dataRow(fields,"RV length limit",details.maxRVFeet?details.maxRVFeet+" ft":null);
-      card.append(fields);
-      if(details.securityIncidentStatus){
-        card.append(el("p","Security incident records: "+details.securityIncidentStatus));
+      const savedHookups=unknownHookups(stay.day.hookups)?details.hookups||stay.day.hookups:stay.day.hookups;
+      const savedLocation=details.location||stay.day.location;
+      function paint(catalog){
+        title.textContent=catalog?.name||stay.name;
+        fields.replaceChildren();
+        dataRow(fields,"Park",campgroundPark(stay.day.park,segment,catalog));
+        dataRow(fields,"Location",catalog?.address||savedLocation||catalog?.region);
+        dataRow(fields,"Hookups",catalogHookups(catalog,savedHookups));
+        dataRow(fields,"RV length limit",catalog?.rv_length_summary||
+          (catalog?.max_rv_length_ft?"Up to "+catalog.max_rv_length_ft+" ft on select sites":
+            details.maxRVFeet?details.maxRVFeet+" ft":null));
+        const review=catalog?.security_review_status;
+        const incidentStatus=review&&review!=="unknown"?review:details.securityIncidentStatus;
+        security.hidden=!incidentStatus;
+        security.textContent=incidentStatus?"Security incident records: "+incidentStatus.replaceAll("_"," "):"";
       }
+      card.append(fields,security);
       box.append(card);
+      paint(null);
+      catalogRows.then(rows=>{
+        if(!card.isConnected) return;
+        const catalog=matchCampground(rows,{
+          id:segment?.catalogCampgroundId||details.catalogId,name:stay.name,location:savedLocation,
+          park:segment?.park||stay.day.park,mapPoint:point(segment?.mapPoint)||point(details.mapPoint)||point(stay.day.mapPoint)
+        });
+        if(catalog) paint(catalog);
+      });
     });
   };
   window.renderNptDailyPlan=(article,trip,day,index)=>{
@@ -535,11 +574,14 @@
       day.nightsSinceFullHookup!=null?"Night "+day.nightsSinceFullHookup+" since full hookups":null].filter(Boolean);
     const factLine=el("p",[savedHookups,...extraFacts].filter(Boolean).join(" · "),{class:"np-muted"});
     if(factLine.textContent) stop.append(factLine);
-    refreshUnknownHookups(savedHookups,{
-      name:day.campground,location,
-      mapPoint:point(segment?.mapPoint)||point(details?.mapPoint)||point(day.mapPoint)
-    },hookups=>{
-      factLine.textContent=[hookups,...extraFacts].join(" · ");
+    if(day.campground) loadCampgroundCatalog(trip).then(rows=>{
+      if(!article.isConnected) return;
+      const catalog=matchCampground(rows,{
+        id:segment?.catalogCampgroundId||details?.catalogId,name:day.campground,location,park:day.park,
+        mapPoint:point(segment?.mapPoint)||point(details?.mapPoint)||point(day.mapPoint)
+      });
+      if(!catalog) return;
+      factLine.textContent=[catalogHookups(catalog,savedHookups),...extraFacts].join(" · ");
       if(!factLine.parentNode) stop.append(factLine);
     });
     if(details){
