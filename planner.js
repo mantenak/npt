@@ -795,18 +795,110 @@ async function route(redraw=true){
 }
 
 function activityEditor(s,card){card.querySelector('.np-activity-editor')?.remove();const box=el('div',null,{class:'np-search np-activity-editor'});box.append(el('h4','Attractions at this stop'));for(const a of s.options||[]){const check=input('checkbox');check.checked=s.activities.some(x=>x.id===a.id);const label=el('label',null,{class:'np-check'});label.append(check,' '+a.name);box.append(label);check.onchange=()=>{s.activities=check.checked?[...s.activities,a]:s.activities.filter(x=>x.id!==a.id);dirty=true;};}box.append(btn('Done',()=>run(render)));card.append(box);box.scrollIntoView({block:'nearest'});}
-async function campSearch(s,card){card.querySelector('.np-camp-search')?.remove();const box=el('div',null,{class:'np-search np-camp-search'}),q=input('search','',{placeholder:'Filter nearby results by name or brand','aria-label':'Campground name or brand'}),radius=select([['15','Within 15 miles'],['30','Within 30 miles'],['50','Within 50 miles'],['100','Within 100 miles']],'30'),full=input('checkbox'),unknown=input('checkbox');unknown.checked=true;radius.setAttribute('aria-label','Campground search distance');const results=el('div'),msg=el('p','Searching nearby…',{role:'status'});box.append(el('h4','Campgrounds near '+s.park.name),q,radius);for(const [x,label] of [[full,'Full hookups only'],[unknown,'Include sites with unconfirmed equipment fit']]){const l=el('label',null,{class:'np-check'});l.append(x,' '+label);box.append(l);}box.append(msg,results,link('Map data © OpenStreetMap contributors','https://www.openstreetmap.org/copyright'));card.append(box);let found=[],coverage='';
- function show(){results.replaceChildren();const filtered=found.filter(c=>{const fit=C.fit(c,model.basics.vehicle);return fit.ok&&(unknown.checked||!fit.unknown)&&(!full.checked||c.electric_hookups&&c.water_hookups&&c.sewer_hookups)&&[c.name,c.operator,c.metadata?.brand].join(' ').toLowerCase().includes(q.value.toLowerCase());});msg.textContent=(filtered.length?`${filtered.length} nearby options · ${found.length-filtered.length} hidden by filters. `:'No matches with these filters. ')+coverage+' Distances are by road when available; unknown distances are not confirmed within range. Map listings do not confirm RV fit or availability.';for(const c of filtered){const r=el('div',null,{class:'np-result'});r.append(el('h4',c.name),el('p',`${c.road_miles==null?'Road distance unavailable':c.road_miles.toFixed(1)+' road miles'} · ${C.hookups(c)}`),el('p',campgroundFacts(c,model.basics.vehicle)),link(c.official_url||c.reservation_url?'Official information':'Map listing',placeDetailsUrl(c)),btn('Use this campground',()=>run(async()=>{s.campground=c;changed();await render();say('Campground replaced. Driving distances updated where road routing is available.');})));if(c.metadata?.amenities?.length)r.append(el('p','Listed amenities: '+c.metadata.amenities.join(' · ')));if(c.metadata?.maxstay)r.append(el('p','Maximum stay listed: '+c.metadata.maxstay));if(c.metadata?.opening_hours)r.append(el('p','Hours: '+c.metadata.opening_hours));if(c.phone)r.append(el('p','Phone: '+c.phone));if(c.metadata?.stay_restrictions)r.append(el('p',c.metadata.stay_restrictions,{class:'np-warning'}));results.append(r);}}
+async function campSearch(s,card){
+ card.querySelector('.np-camp-search')?.remove();
+ const box=el('div',null,{class:'np-search np-camp-search'});
+ const form=el('form',null,{class:'np-inline'});
+ const q=input('search','',{placeholder:'Search by campground name or brand','aria-label':'Campground name or brand'});
+ const radius=select([['15','Within 15 miles'],['30','Within 30 miles'],['50','Within 50 miles'],['100','Within 100 miles']],'30');
+ radius.setAttribute('aria-label','Campground search distance');
+ form.append(q,radius,el('button','Search',{class:'btn primary',type:'submit'}));
+ const full=input('checkbox'),unknown=input('checkbox');
+ unknown.checked=true;
+ const results=el('div'),msg=el('p','Searching nearby…',{role:'status'});
+ box.append(el('h4','Campgrounds near '+s.park.name),form);
+ for(const [control,label] of [[full,'Full hookups only'],[unknown,'Include sites with unconfirmed equipment fit']]){
+  const row=el('label',null,{class:'np-check'});
+  row.append(control,' '+label);box.append(row);
+ }
+ box.append(msg,results,link('Map data © OpenStreetMap contributors','https://www.openstreetmap.org/copyright'));
+ card.append(box);
+ let found=[],coverage='';
+ const matches=(camp,words)=>{
+  const name=attractionWords([camp.name,camp.operator,camp.metadata?.brand].filter(Boolean).join(' ')).join('');
+  return words.every(word=>name.includes(word));
+ };
+ function show(){
+  results.replaceChildren();
+  const words=attractionWords(q.value);
+  const filtered=found.filter(c=>{
+   const fit=C.fit(c,model.basics.vehicle);
+   return fit.ok&&(unknown.checked||!fit.unknown)&&
+    (!full.checked||c.electric_hookups&&c.water_hookups&&c.sewer_hookups)&&matches(c,words);
+  });
+  msg.textContent=(filtered.length?filtered.length+' nearby options · '+(found.length-filtered.length)+' hidden by filters. ':
+   'No matches with these filters. Try a shorter name or a wider radius. ')+coverage+
+   ' Distances are by road when available. Map listings do not confirm RV fit or availability.';
+  for(const c of filtered){
+   const row=el('div',null,{class:'np-result'});
+   row.append(el('h4',c.name),
+    el('p',(c.road_miles==null?'Road distance unavailable':c.road_miles.toFixed(1)+' road miles')+' · '+C.hookups(c)),
+    el('p',campgroundFacts(c,model.basics.vehicle)),
+    link(c.official_url||c.reservation_url?'Official information':'Map listing',placeDetailsUrl(c)),
+    btn('Use this campground',()=>run(async()=>{
+     s.campground=c;changed();await render();say('Campground replaced. Driving distances updated where road routing is available.');
+    })));
+   if(c.metadata?.amenities?.length)row.append(el('p','Listed amenities: '+c.metadata.amenities.join(' · ')));
+   if(c.metadata?.opening_hours)row.append(el('p','Hours: '+c.metadata.opening_hours));
+   if(c.phone)row.append(el('p','Phone: '+c.phone));
+   if(c.reservation_notes)row.append(el('p',c.reservation_notes));
+   results.append(row);
+  }
+ }
  async function search(){
- lock(true);msg.textContent='Searching catalog and mapped campgrounds…';results.replaceChildren();const point=stopPoint(s),range=Number(radius.value);
- const sources=await Promise.allSettled([campsNear(point,range),mappedCampgrounds(point,range)]);
- const catalog=sources[0].status==='fulfilled'?sources[0].value:[],mapped=sources[1].status==='fulfilled'?sources[1].value:[];
- found=[...catalog];for(const c of mapped){if(!found.some(x=>C.miles(C.point(x),C.point(c))<.5&&x.name.toLowerCase().replace(/[^a-z0-9]/g,'')===c.name.toLowerCase().replace(/[^a-z0-9]/g,'')))found.push(c);}
- coverage=sources.every(x=>x.status==='fulfilled')?'Catalog + OpenStreetMap results (up to 100 mapped listings; coverage varies).':sources.every(x=>x.status==='rejected')?'Both search services are unavailable. Please retry.':sources[1].status==='rejected'?'Live map search unavailable; showing catalog results only.':'Catalog unavailable; showing map listings only.';
- msg.textContent='Found '+found.length+' listings. Calculating road distances…';
- for(let offset=0,resolvedIndex=0;offset<found.length;offset+=40){const batch=found.slice(offset,offset+40),pts=[point,...batch.map(C.point)];try{const d=await json('https://routing.openstreetmap.de/routed-car/table/v1/driving/'+pts.map(p=>p[1]+','+p[0]).join(';')+'?sources=0&annotations=distance');batch.forEach((c,i)=>{const m=d.distances?.[0]?.[i+1];c.road_miles=m==null?null:m/1609.344;});}catch{batch.forEach(c=>c.road_miles=null);}}
- found=found.filter(c=>c.road_miles==null||c.road_miles<=range).sort((a,b)=>(a.road_miles??Infinity)-(b.road_miles??Infinity));show();
- }radius.onchange=()=>run(search);q.oninput=show;full.onchange=show;unknown.onchange=show;await search();box.scrollIntoView({block:'nearest'});
+  const term=q.value.trim(),words=attractionWords(term),center=stopPoint(s),range=Number(radius.value);
+  msg.textContent=words.length?'Searching for '+term+'…':'Searching catalog and mapped campgrounds…';
+  results.replaceChildren();
+  let catalog;
+  if(words.length){
+   const latRange=range/68,lonRange=latRange/Math.max(.01,Math.cos(center[0]*Math.PI/180));
+   let request=db().from('npt_campgrounds').select('*')
+    .gte('latitude',center[0]-latRange).lte('latitude',center[0]+latRange).not('longitude','is',null);
+   if(center[1]-lonRange>=-180&&center[1]+lonRange<=180){
+    request=request.gte('longitude',center[1]-lonRange).lte('longitude',center[1]+lonRange);
+   }
+   for(const word of words){
+    request=request.or('name.ilike.%'+word+'%,operator.ilike.%'+word+'%,metadata->>brand.ilike.%'+word+'%');
+   }
+   catalog=query(request.limit(100).abortSignal(AbortSignal.timeout(15000)));
+  }else catalog=campsNear(center,range);
+  const sources=await Promise.allSettled([
+   catalog,words.length?searchMappedCampgrounds(term,center,range):mappedCampgrounds(center,range)
+  ]);
+  found=[];
+  for(const source of sources){
+   if(source.status!=='fulfilled')continue;
+   for(const camp of source.value){
+    if(C.miles(center,C.point(camp))>range||!matches(camp,words))continue;
+    const name=attractionWords(camp.name).join('');
+    if(!found.some(other=>attractionWords(other.name).join('')===name&&C.miles(C.point(other),C.point(camp))<.5)){
+     found.push({...camp});
+    }
+   }
+  }
+  coverage=sources.every(x=>x.status==='fulfilled')?'Searched the catalog and OpenStreetMap.':
+   sources.every(x=>x.status==='rejected')?'Both search services are unavailable. Please retry.':
+   sources[1].status==='rejected'?'Map search unavailable. Showing catalog matches.':'Catalog unavailable. Showing mapped matches.';
+  if(found.length)msg.textContent='Found '+found.length+' listings. Calculating road distances…';
+  for(let offset=0;offset<found.length;offset+=40){
+   const batch=found.slice(offset,offset+40),pts=[center,...batch.map(C.point)];
+   try{
+    const table=await json('https://routing.openstreetmap.de/routed-car/table/v1/driving/'+pts.map(p=>p[1]+','+p[0]).join(';')+'?sources=0&annotations=distance');
+    batch.forEach((camp,i)=>{
+     const meters=table.distances?.[0]?.[i+1];
+     camp.road_miles=meters==null?null:meters/1609.344;
+    });
+   }catch{batch.forEach(camp=>camp.road_miles=null);}
+  }
+  found=found.filter(c=>c.road_miles==null||c.road_miles<=range)
+   .sort((a,b)=>(a.road_miles??Infinity)-(b.road_miles??Infinity));
+  show();
+ }
+ form.onsubmit=event=>{event.preventDefault();run(search);};
+ radius.onchange=()=>run(search);
+ q.oninput=show;full.onchange=show;unknown.onchange=show;
+ await search();
+ box.scrollIntoView({block:'nearest'});
 }
 function parkSearch(host){host.querySelector('.np-park-search')?.remove();const box=el('div',null,{class:'np-search np-park-search'}),q=input('search','',{placeholder:'Search national or state parks','aria-label':'Park name'}),results=el('div');box.append(q,btn('Find park stop',()=>run(async()=>{if(q.value.trim().length<2)throw Error('Enter at least two letters.');const rows=await query(db().from('npt_parks').select('id,name,region,latitude,longitude,designation,official_url').in('designation',['national_park','national_park_canada','state_park']).ilike('name','%'+q.value.trim()+'%').not('latitude','is',null).limit(20));results.replaceChildren();for(const p of rows.filter(p=>!model.stops.some(s=>s.park.id===p.id)))results.append(btn(`${p.name} · ${p.region||''}`,()=>run(async()=>{if(C.buildTrip(model).length>118||model.stops.length>=100)throw Error('Limit reached: 120 days or 100 stops.');model.stops.push(await createStop(p));changed();await render();})));if(!results.children.length)results.textContent='No new matching parks with map coordinates.';})),results);const location=locationField('Or add a city / overnight stop');box.append(location.box,btn('Add this location',()=>run(async()=>{const loc=location.get();if(!loc)throw Error('Find and select a location first.');if(C.buildTrip(model).length>118)throw Error('Limit reached: 120 days.');model.stops.push(await createStop({id:null,name:loc.name,latitude:loc.point[0],longitude:loc.point[1]}));changed();await render();})));host.append(box);q.focus();}
 async function save(){if(!model.basics.name?.trim())throw Error('Enter a trip name under Trip parameters before saving.');if(model.stops.some(s=>s.draft))throw Error('Choose a place for each empty row, or remove it, before saving.');if(!model.stops.length)throw Error('Add at least one stop.');const trip=C.buildTrip(model);if(trip.length>120)throw Error('Limit this itinerary to 120 days.');say('Saving to your account…');const id=await window.nptCloud.saveProposal(trip,editing);dirty=false;close(true);window.openTrip(id);}
