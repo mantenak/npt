@@ -206,6 +206,15 @@ function estimatedActivityMinutes(a){
  if(/\b(museum|cave|beach|wildlife)\b/i.test(a.name||''))return 120;
  return 60;
 }
+function dailyActivityRows(stop,pace='Balanced'){
+ const capacity=pace==='Relaxed'?240:pace==='Active'?420:330,days=Math.max(1,stop.nights),rows=[];let day=0,used=0;
+ for(const a of stop.activities||[]){
+  const mins=estimatedActivityMinutes(a),local=a.latitude!=null&&a.longitude!=null?C.miles(stopPoint(stop),C.point(a)):0,load=mins+Math.min(120,Math.round(local*3));
+  if(used&&used+load>capacity&&day<days-1){day++;used=0;}
+  rows.push({a,day,mins,estimated:visitMinutes(a)==null,overload:used+load>capacity});used+=load;
+ }
+ return rows;
+}
 function activitySchedule(stop,limit=Infinity,pace='Balanced'){
  const capacity=pace==='Relaxed'?240:pace==='Active'?420:330;
  const unique=[];for(const a of [...(stop.options||[]),...(stop.activities||[])])if(!unique.some(b=>a.name.toLowerCase()===b.name.toLowerCase()))unique.push(a);
@@ -817,8 +826,9 @@ async function render(){
   article.append(detail);cards.append(article);
   const detailGrid=el('div',null,{class:'np-stop-detail-grid'});
   const stay=el('section',null,{class:'np-stop-stay'}),plans=el('section',null,{class:'np-stop-plans'});
-  detailGrid.append(plans,stay);detail.append(detailGrid);
-  stay.append(el('h4',c&&s.park.name!==name?s.park.name:'Stop details'));
+  const stayDisclosure=el('details',null,{class:'np-stop-disclosure'}),manage=el('details',null,{class:'np-stop-disclosure'}),other=el('details',null,{class:'np-stop-disclosure'});
+  stayDisclosure.append(el('summary','Campground details & reservations'),stay);manage.append(el('summary','Manage this stop'));other.append(el('summary','Other recommended attractions'));
+  detailGrid.append(plans,other,stayDisclosure,manage);detail.append(detailGrid);
   const placeActions=el('div',null,{class:'np-stop-place-actions'});
   placeActions.append(btn('Show on map',()=>{
    if(!map)return;
@@ -843,12 +853,25 @@ async function render(){
   const price=input('number',s.nightlyCost??'',{min:0,step:.01,'aria-label':'Estimated nightly cost at '+name}),currency=select([['USD','USD'],['CAD','CAD']],s.costCurrency||'USD');currency.setAttribute('aria-label','Cost currency at '+name);
   const updateCost=()=>{if(price.value!==''&&(!Number.isFinite(Number(price.value))||Number(price.value)<0)){say('Enter a nonnegative nightly cost.');return;}s.nightlyCost=price.value===''?null:Number(price.value);s.costCurrency=currency.value;dirty=true;cost.textContent=costLabel(s);};price.onchange=updateCost;currency.onchange=updateCost;
   const prices=el('div',null,{class:'np-inline'});prices.append(field('Estimated cost per night',price),field('Currency',currency));stay.append(prices);
-  const acts=el('div',null,{class:'np-attractions'});for(const a of s.activities){const item=el('div',null,{class:'np-attraction'});item.append(el('strong',a.name));if(a.official_url)item.append(link('Details',a.official_url));item.append(btn('Remove',()=>run(async()=>{dismissPlace(a.name);s.activities=s.activities.filter(x=>x!==a);dirty=true;focusStop=s;await render();})));acts.append(item);}plans.append(el('h4','Planned attractions & activities'));if(acts.childElementCount)plans.append(acts);else plans.append(el('p','No activities selected yet.',{class:'np-muted'}));
+  const acts=el('table',null,{class:'np-daily-activities'}),head=el('thead'),heading=el('tr'),tbody=el('tbody');
+  for(const label of ['Day','Planned activity','Est. duration',''])heading.append(el('th',label,{scope:'col'}));head.append(heading);acts.append(head,tbody);
+  const firstDay=offset-s.nights,rows=dailyActivityRows(s,model.basics.pace);
+  if(s.nights>0&&!s.addressOnly){const arrival=el('tr');arrival.append(el('td',tripDate(firstDay)),el('td','Arrive & set up campsite'),el('td','—'),el('td',''));tbody.append(arrival);}
+  for(const {a,day,mins,estimated,overload} of rows){
+   const item=el('tr'),dayCell=el('td',tripDate(firstDay+day)),activity=el('td'),duration=el('td',(estimated?'~':'')+(mins>=60?Number((mins/60).toFixed(1))+' hr':mins+' min')),action=el('td');
+   activity.append(el('span',a.name));if(a.official_url&&safeURL(a.official_url))activity.append(link('Details',a.official_url));
+   action.append(btn('Remove',()=>run(async()=>{dismissPlace(a.name);s.activities=s.activities.filter(x=>x!==a);dirty=true;focusStop=s;await render();})));item.append(dayCell,activity,duration,action);tbody.append(item);
+  }
+  for(let day=0;day<s.nights;day++)if(!rows.some(r=>r.day===day)&&day!==0){const item=el('tr');item.append(el('td',tripDate(firstDay+day)),el('td','Open / leisure time'),el('td','—'),el('td',''));tbody.append(item);}
+  plans.append(el('h4','Daily activity plan'),acts);
+  if(!rows.length)plans.append(el('p','No sightseeing activities selected.',{class:'np-muted'}));
+  if(rows.some(r=>r.overload))plans.append(el('p','Some days may be busy. Review activity durations or increase the stay.',{class:'np-muted'}));
+  plans.append(el('small','Suggested day assignments · ~ indicates estimated duration',{class:'np-muted'}));
   const suggestions=el('div',null,{class:'np-attractions'}),sameActivity=(a,b)=>a.id&&b.id?a.id===b.id:a.name.toLowerCase()===b.name.toLowerCase();
   const paintSuggestions=()=>{suggestions.replaceChildren();const others=(s.options||[]).filter(a=>!s.activities.some(b=>sameActivity(a,b))).sort((a,b)=>sightPriority(a)-sightPriority(b));for(const a of others.slice(0,15)){const item=el('div',null,{class:'np-attraction'});item.append(el('strong',a.name));if(sightPriority(a)<=2)item.append(el('small','Must-see / highlight',{class:'np-muted'}));if(a.official_url)item.append(link('Details',a.official_url));item.append(btn('+ Add',()=>run(async()=>{s.activities.push(a);model.dismissedPlaces=(model.dismissedPlaces||[]).filter(x=>x!==a.name.toLowerCase());dirty=true;focusStop=s;await render();})));suggestions.append(item);}if(!others.length)suggestions.append(el('p','No additional catalog suggestions loaded.',{class:'np-muted'}));};paintSuggestions();
-  plans.append(el('h4','Other attractions & activities'),suggestions,btn('Find more nearby activities',()=>run(async()=>{const jobs=await Promise.allSettled([parkSights(s.park,C.point(s.park)),attractionCandidates(stopPoint(s),30)]);if(jobs.every(x=>x.status==='rejected'))throw Error('Activity search unavailable. Try again.');for(const a of jobs.flatMap(x=>x.status==='fulfilled'?x.value:[])){if(!(s.options||[]).some(b=>sameActivity(a,b)))(s.options??=[]).push(a);}paintSuggestions();})),btn('Manage selected activities',()=>activityEditor(s,plans)));
-  const notes=el('textarea',null,{'aria-label':'Notes for '+name,placeholder:'Stop notes'});notes.value=s.notes||'';notes.oninput=()=>{s.notes=notes.value;dirty=true;};plans.append(notes);
-  plans.append(btn('Remove stop',()=>run(async()=>{dismissPlace(stopName(s));model.stops.splice(i,1);changed();await render();})));
+  other.append(suggestions,btn('Find more nearby activities',()=>run(async()=>{const jobs=await Promise.allSettled([parkSights(s.park,C.point(s.park)),attractionCandidates(stopPoint(s),30)]);if(jobs.every(x=>x.status==='rejected'))throw Error('Activity search unavailable. Try again.');for(const a of jobs.flatMap(x=>x.status==='fulfilled'?x.value:[])){if(!(s.options||[]).some(b=>sameActivity(a,b)))(s.options??=[]).push(a);}paintSuggestions();})),btn('Manage selected activities',()=>activityEditor(s,plans)));
+  const notes=el('textarea',null,{'aria-label':'Notes for '+name,placeholder:'Stop notes'});notes.value=s.notes||'';notes.oninput=()=>{s.notes=notes.value;dirty=true;};manage.append(field('Stop notes',notes));
+  manage.append(btn('Remove stop',()=>run(async()=>{dismissPlace(stopName(s));model.stops.splice(i,1);changed();await render();})));
  }
  endpoint(C.miles(model.basics.start.point,model.basics.end.point)<.01?'Return':'End',model.basics.end.name,tripDate(offset),model.route?.legs?.at(-1));
  try{const L=await leaflet();if(!mapBox.isConnected)return;map=L.map(mapBox,{scrollWheelZoom:false});L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors',maxZoom:19}).addTo(map);layer=L.layerGroup().addTo(map);drawMap(mapInfo);}catch(e){mapBox.textContent=e.message;}
