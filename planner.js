@@ -540,6 +540,10 @@ function dismissPlace(name){
 function driveLoad(meters,seconds,basics){
  return basics.hours!=null?seconds/3600/basics.hours:basics.distance!=null?meters/1609.344/basics.distance:0;
 }
+function driveExceptionKey(basics,stops,index){
+ const from=index===0?basics.start.point:stopPoint(stops[index-1]),to=index===stops.length?basics.end.point:stopPoint(stops[index]);
+ return JSON.stringify([from,to,basics.hours??null,basics.distance??null]);
+}
 function exceedsDriveLimits(meters, seconds, basics){
  return driveLoad(meters,seconds,basics)>1;
 }
@@ -565,7 +569,7 @@ async function reviewTrip(host){
   const legLabel=from.name+' → '+to.name;
   const summary=Math.round(leg.distance/1609.344)+' miles · '+(leg.duration/3600).toFixed(1)+' hours';
   if(exceedsDriveLimits(leg.distance,leg.duration,basics)){
-   groups.push({kind:'campground',index,title:'Break up '+legLabel,summary,
+   groups.push({kind:'campground',index,title:'Break up '+legLabel,summary,exceptionKey:driveExceptionKey(basics,stops,index),
     load:async()=>{
      const result=await gapOptions({from,to},'campground',existing);
      const fits=({a,b,firstSeconds,secondSeconds})=>[a,b,firstSeconds,secondSeconds].every(Number.isFinite)&&
@@ -654,6 +658,14 @@ async function reviewTrip(host){
   const section=el('section',null,{class:'np-result'});section.append(el('h4',group.title));
   if(group.summary)section.append(el('p',group.summary));
   if(partial)section.append(el('p','Some search sources were unavailable.'));
+  if(group.kind==='campground'){
+   const pending=input('radio','',{name:'npt-review-'+i}),ignore=input('radio','ignore',{name:'npt-review-'+i});
+   const accepted=(current.ignoredDriveLegs||[]).includes(group.exceptionKey);
+   pending.checked=!accepted;ignore.checked=accepted;group.ignore=ignore;group.pending=pending;
+   const pendingLabel=el('label',null,{class:'np-check'}),ignoreLabel=el('label',null,{class:'np-check'});
+   pendingLabel.append(pending,' Leave unresolved');ignoreLabel.append(ignore,' Ignore — accept this driving leg as an exception');
+   section.append(pendingLabel,ignoreLabel);
+  }
   if(group.kind==='destination'){
    const include=input('checkbox');include.checked=false;group.include=include;const label=el('label',null,{class:'np-check'});label.append(include,' Add this park and campground stay');section.append(label);
   }else if(group.kind==='duration'){
@@ -663,8 +675,7 @@ async function reviewTrip(host){
   }else if(!choices.length){
    section.append(el('p',unavailable?'Search unavailable. Try recalculating again.':'No suitable catalog or mapped candidates were found.'));
   }else{
-   const keep=input('radio','',{name:'npt-review-'+i,checked:''});keep.checked=true;
-   const skip=el('label',null,{class:'np-check'});skip.append(keep,' Leave as planned');section.append(skip);
+   if(group.kind!=='campground'){const keep=input('radio','',{name:'npt-review-'+i,checked:''});keep.checked=true;const skip=el('label',null,{class:'np-check'});skip.append(keep,' Leave as planned');section.append(skip);}
    for(const choice of choices.slice(0,4)){
     const {c,a,b,extra,firstSeconds,secondSeconds}=choice;
     const radio=input('radio',c.name,{name:'npt-review-'+i});
@@ -725,9 +736,12 @@ async function reviewTrip(host){
   const routingChanged=insertions.size||groups.some(g=>g.kind==='stay'&&g.inputs?.some(i=>i.radio.checked));
   const nextRoute=routingChanged?await calculateRoute(basics,proposed):reviewedRoute;
   if(model!==current||!host.isConnected)return;
-  model.stops=proposed;model.route=nextRoute;model.routePending=false;model.legacyRoutingUnchanged=false;
+  const exceptions=new Set(current.ignoredDriveLegs||[]);
+ for(const g of groups.filter(g=>g.kind==='campground')){exceptions.delete(g.exceptionKey);if(g.ignore?.checked)exceptions.add(g.exceptionKey);}
+ model.ignoredDriveLegs=[...exceptions].filter(key=>nextRoute.legs.some((leg,i)=>driveExceptionKey(basics,proposed,i)===key&&exceedsDriveLimits(leg.distance,leg.duration,basics)));
+ model.stops=proposed;model.route=nextRoute;model.routePending=false;model.legacyRoutingUnchanged=false;
   geometry=nextRoute.geometry;dirty=true;await render();
-  const remaining=nextRoute.legs.filter(l=>exceedsDriveLimits(l.distance,l.duration,basics)).length;
+  const remaining=nextRoute.legs.filter((l,i)=>exceedsDriveLimits(l.distance,l.duration,basics)&&!model.ignoredDriveLegs.includes(driveExceptionKey(basics,proposed,i))).length;
   const unused=Math.max(0,basics.days-C.buildTrip(model).length);say('Recalculated draft. '+(remaining?remaining+' driving legs still exceed your preferences. ':'')+(unused?unused+' day(s) available for additional destinations. ':'')+'Save to keep these changes.');
  }),true),btn('Cancel review',()=>{host.hidden=true;host.replaceChildren();}));
  host.append(buttons);
@@ -833,7 +847,7 @@ async function render(){
  editorResize?.disconnect();map?.remove();map=null;body.classList.add('np-editor-wrap');body.replaceChildren();const t=C.buildTrip({...model,stops:resolvedStops()}),summary=el('div',null,{class:'np-summary'});summary.append(el('strong',t.name),el('span',`${t.length} days · ${model.stops.length} stops`),el('span',model.basics.date?'Start date: '+new Date(model.basics.date+'T12:00:00Z').toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric',timeZone:'UTC'}):'Start date: Not set',{class:'np-muted'}));
  const review=el('section',null,{class:'np-search',hidden:''});
  const tools=el('div',null,{class:'np-plan-tools'}),actions=el('div',null,{class:'np-actions'}),add=btn('+ Add stop',()=>{insert.hidden=!insert.hidden;if(!insert.hidden)position.focus();});add.classList.add('np-add-stop');const insert=el('div',null,{class:'np-add-control',hidden:''}),position=input('number',1,{min:1,max:model.stops.length+1,step:1,'aria-label':'New stop position'});insert.append(field('Position (1–'+(model.stops.length+1)+')',position),btn('Insert row',()=>run(async()=>{const n=Number(position.value);if(!Number.isInteger(n)||n<1||n>model.stops.length+1)throw Error('Enter a stop position from 1 to '+(model.stops.length+1)+'.');await addBlankStop(n-1);})),btn('Cancel',()=>{insert.hidden=true;position.value='1';add.focus();}));actions.append(add,insert,btn('Recalculate trip',()=>run(()=>reviewTrip(review))),btn(editing?'Save changes':'Save private trip',()=>run(save),true));tools.append(actions);
- const routeIssues=(model.route?.legs||[]).map((leg,index)=>{const miles=leg.distance/1609.344,hours=leg.duration/3600,reasons=[];if(!model.basics.hours&&model.basics.distance&&miles>model.basics.distance)reasons.push('over '+model.basics.distance+' mi preferred');if(model.basics.hours&&hours>model.basics.hours)reasons.push('over '+model.basics.hours+' hr limit');if(!reasons.length)return null;const stops=resolvedStops(),from=index===0?model.basics.start.name:stopName(stops[index-1]),to=index>=stops.length?(C.miles(model.basics.start.point,model.basics.end.point)<.01?'return to start':model.basics.end.name):stopName(stops[index]);return {index,miles,hours,reasons,from,to};}).filter(Boolean);
+ const routeIssues=(model.route?.legs||[]).map((leg,index)=>{const miles=leg.distance/1609.344,hours=leg.duration/3600,reasons=[];if(!model.basics.hours&&model.basics.distance&&miles>model.basics.distance)reasons.push('over '+model.basics.distance+' mi preferred');if(model.basics.hours&&hours>model.basics.hours)reasons.push('over '+model.basics.hours+' hr limit');if(!reasons.length)return null;const stops=resolvedStops();if((model.ignoredDriveLegs||[]).includes(driveExceptionKey(model.basics,stops,index)))return null;const from=index===0?model.basics.start.name:stopName(stops[index-1]),to=index>=stops.length?(C.miles(model.basics.start.point,model.basics.end.point)<.01?'return to start':model.basics.end.name):stopName(stops[index]);return {index,miles,hours,reasons,from,to};}).filter(Boolean);
  const alertBox=el('div',null,{class:'np-limit-alert',role:'alert','aria-live':'assertive'});if(routeIssues.length){const disclosure=el('details',null,{class:'np-limit-details'}),summary=el('summary','⚠ '+routeIssues.length+' driving legs are outside your limits · Expand to review'),list=el('div',null,{class:'np-limit-list'});for(const issue of routeIssues){const row=el('article',null,{class:'np-limit-item'}),why=el('p',issue.reasons.join(' · '));row.append(el('strong',(issue.index+1)+'. '+issue.from+' → '+issue.to),el('span',Math.round(issue.miles)+' mi · '+issue.hours.toFixed(1)+' hr'),why);const actions=el('div',null,{class:'np-limit-actions'});if(issue.index<resolvedStops().length){const target=resolvedStops()[issue.index],edit=btn('Edit stop #'+(issue.index+1),()=>{expandedStops.add(target);focusStop=target;render().then(()=>{const node=root?.querySelector('[data-focus-stop="true"]');node?.scrollIntoView({block:'center',behavior:'smooth'});});});actions.append(edit);}if(issue.index>0&&issue.index-1<resolvedStops().length){const target=resolvedStops()[issue.index-1],edit=btn('Edit stop #'+issue.index,()=>{expandedStops.add(target);focusStop=target;render().then(()=>{const node=root?.querySelector('[data-focus-stop="true"]');node?.scrollIntoView({block:'center',behavior:'smooth'});});});actions.append(edit);}actions.append(btn('Insert stop on this leg',()=>run(()=>addBlankStop(issue.index))));row.append(actions);list.append(row);}disclosure.append(summary,list);alertBox.append(disclosure);}else{alertBox.hidden=true;}
  const toolbar=el('div',null,{class:'np-editor-toolbar'}),toolbarRow=el('div',null,{class:'np-editor-toolbar-row'});
  toolbarRow.append(summary,tools);toolbar.append(toolbarRow,status);
