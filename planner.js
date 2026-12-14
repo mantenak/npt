@@ -227,6 +227,11 @@ async function activityRoadDistance(origin,entries){
   }catch{batch.forEach(e=>{e.cell.textContent='Unavailable';});}
  }
 }
+function recommendedStay(s,pace='Balanced'){
+ if(s.attractionOnly||s.kind==='attraction')return 0;
+ if(s.transit||!s.activities?.length)return 1;
+ return dailyActivityRows({...s,nights:120},pace).reduce((n,r)=>Math.max(n,r.day+1),1);
+}
 function dailyActivityRows(stop,pace='Balanced'){
  const capacity=pace==='Relaxed'?240:pace==='Active'?420:330,days=Math.max(1,stop.nights),rows=[];let day=0,used=0;
  for(const a of stop.activities||[]){
@@ -588,6 +593,10 @@ async function reviewTrip(host){
      .slice(0,4).map(c=>({c,nearby:true}))})});
   }
   if(s.nights>0){
+   const target=recommendedStay(s,basics.pace);
+   if(s.nights>target){
+    groups.push({kind:'duration',index,title:'Review stay length at '+stopName(s),summary:s.nights+' nights planned · '+target+' night(s) supported by current activities. '+(s.activities.length?'Review estimated sightseeing time.':'No sightseeing activities selected. Catalog coverage may be incomplete.')+(s.manualNights||s.campground?.legacy?.reserved?' Existing manual or reserved stay: retain unless you intentionally change it.':''),target,load:async()=>({choices:[]})});
+   }
    groups.push({kind:'activity',index,title:'Must-see attractions at or near '+s.park.name,
     load:async()=>({choices:(await parkSights(s.park,stopPoint(s)))
      .filter(c=>!existing.has(c.name.toLowerCase())).slice(0,3).map(c=>({c,nearby:true}))})});
@@ -608,7 +617,11 @@ async function reviewTrip(host){
   const section=el('section',null,{class:'np-result'});section.append(el('h4',group.title));
   if(group.summary)section.append(el('p',group.summary));
   if(partial)section.append(el('p','Some search sources were unavailable.'));
-  if(!choices.length){
+  if(group.kind==='duration'){
+   const shorten=input('checkbox');shorten.checked=false;
+   const label=el('label',null,{class:'np-check'});label.append(shorten,' Reduce to '+group.target+' night(s) and free '+(stops[group.index].nights-group.target)+' day(s)');
+   section.append(label,el('p','Keep the stay unchanged if you prefer leisure time or have a reservation.'));group.shorten=shorten;
+  }else if(!choices.length){
    section.append(el('p',unavailable?'Search unavailable. Try recalculating again.':'No suitable catalog or mapped candidates were found.'));
   }else{
    const keep=input('radio','',{name:'npt-review-'+i,checked:''});keep.checked=true;
@@ -654,6 +667,9 @@ async function reviewTrip(host){
     if(!revised[group.index].options.some(a=>a.id===selected.id))revised[group.index].options.push(selected);
    }
   }
+  for(const group of groups.filter(g=>g.kind==='duration'&&g.shorten?.checked)){
+   const s=revised[group.index];s.nights=Math.min(s.nights,recommendedStay(s,basics.pace));s.manualNights=true;
+  }
   const proposed=[];
   revised.forEach((s,i)=>{if(insertions.has(i))proposed.push(insertions.get(i));proposed.push(s);});
   if(insertions.has(revised.length))proposed.push(insertions.get(revised.length));
@@ -664,7 +680,7 @@ async function reviewTrip(host){
   model.stops=proposed;model.route=nextRoute;model.routePending=false;model.legacyRoutingUnchanged=false;
   geometry=nextRoute.geometry;dirty=true;await render();
   const remaining=nextRoute.legs.filter(l=>exceedsDriveLimits(l.distance,l.duration,basics)).length;
-  say('Recalculated draft. '+(remaining?remaining+' driving legs still exceed your preferences. ':'')+'Save to keep these changes.');
+  const unused=Math.max(0,basics.days-C.buildTrip(model).length);say('Recalculated draft. '+(remaining?remaining+' driving legs still exceed your preferences. ':'')+(unused?unused+' day(s) available for additional destinations. ':'')+'Save to keep these changes.');
  }),true),btn('Cancel review',()=>{host.hidden=true;host.replaceChildren();}));
  host.append(buttons);
 }
@@ -885,7 +901,7 @@ async function render(){
   }
   for(let day=0;day<s.nights;day++)if(!rows.some(r=>r.day===day)&&day!==0){const item=el('tr');item.append(el('td',tripDate(firstDay+day)),el('td','Open / leisure time'),el('td','—'),el('td','—'),el('td',''));tbody.append(item);}
   plans.append(el('h4','Daily activity plan'),acts);const loadLocal=()=>{if(s.campground)activityRoadDistance(C.point(s.campground),localDistances);};detail.addEventListener('npt-load-local-distances',loadLocal);if(!detail.hidden)loadLocal();
-  if(!rows.length)plans.append(el('p','No sightseeing activities selected.',{class:'np-muted'}));
+  if(!rows.length)plans.append(el('p','No sightseeing activities selected.',{class:'np-muted'}));if(s.nights>recommendedStay(s,model.basics.pace))plans.append(el('p','Stay review: '+s.nights+' nights planned; '+recommendedStay(s,model.basics.pace)+' supported by current activities. Find more activities or select Recalculate trip to review shortening this stay.',{class:'np-warning'}));
   if(rows.some(r=>r.overload))plans.append(el('p','Some days may be busy. Review activity durations or increase the stay.',{class:'np-muted'}));
   plans.append(el('small','Suggested day assignments · Drive distances are one-way by road · ~ indicates estimated visit duration',{class:'np-muted'}));
   const suggestions=el('div',null,{class:'np-attractions'}),sameActivity=(a,b)=>a.id&&b.id?a.id===b.id:a.name.toLowerCase()===b.name.toLowerCase();
