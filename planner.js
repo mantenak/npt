@@ -608,16 +608,55 @@ async function reviewTrip(host){
    try{group.result=await group.load();}catch{group.result={choices:[],unavailable:true};}
   }));
  }
+ // Discover extra overnight destinations along existing legs, ranked by park appeal.
+ const potentialDays=Math.max(0,basics.days-(1+stops.reduce((n,s)=>n+s.nights,0)))+groups.filter(g=>g.kind==='duration').reduce((n,g)=>n+stops[g.index].nights-g.target,0);
+ if(potentialDays>0){
+  const regions=[...new Set([basics.destination?.code,...stops.map(s=>s.park?.region)].filter(x=>typeof x==='string'&&/^[A-Z]{2}$/.test(x)))];
+  if(regions.length){
+   try{
+    const parks=await query(db().from('npt_parks').select('id,name,region,latitude,longitude,designation,official_url,metadata').in('region',regions).in('designation',['national_park','state_park']).not('latitude','is',null).not('longitude','is',null).limit(1000));
+    const bias=p=>p.designation==='national_park'?100:p.metadata?.priority_tier==='P2'?80:p.metadata?.priority_tier==='P3'?55:mustSeeStatePark(p)?70:0;
+    const candidates=parks.filter(p=>!existing.has(p.name.toLowerCase())&&!/isle royale|dry tortugas|channel islands|mackinac (island|state park)/i.test(p.name)&&(!p.metadata?.coverage_status||p.metadata.coverage_status!=='inventory_record_needs_agency_validation'||/\bstate park\b/i.test(p.name))).map(p=>{
+     const point=C.point(p);let best=null;
+     for(let i=0;i<locations.length-1;i++){const a=C.miles(locations[i].point,point),b=C.miles(point,locations[i+1].point),extra=a+b-C.miles(locations[i].point,locations[i+1].point);if(!best||extra<best.extra)best={index:i,extra,a,b};}
+     return {p,...best};
+    }).filter(x=>x.extra<=45&&Math.min(x.a,x.b)<=100).sort((a,b)=>(a.extra-bias(a.p))-(b.extra-bias(b.p))).slice(0,8);
+    const suggestions=[];
+    for(const x of candidates){
+     try{
+      const s=await createStop(x.p);
+      if(!s.campground||existing.has(s.campground.name.toLowerCase()))continue;
+      const trial=[...stops];trial.splice(x.index,0,s);
+      const route=await calculateRoute(basics,trial);
+      if([route.legs[x.index],route.legs[x.index+1]].some(l=>!l||exceedsDriveLimits(l.distance,l.duration,basics)))continue;
+      const schedule=activitySchedule(s,potentialDays,basics.pace);s.nights=schedule.nights;s.activities=schedule.activities;
+      suggestions.push({...x,s,route});
+      if(suggestions.length>=4)break;
+     }catch{}
+    }
+    for(const x of suggestions)groups.push({kind:'destination',index:x.index,title:x.p.name,summary:x.s.nights+' night(s) · '+x.s.campground.name+' · '+x.s.activities.map(a=>a.name).join(', '),stop:x.s,result:{choices:[]}});
+   }catch{}
+  }
+ }
  if(model!==current||!host.isConnected)return;
  host.replaceChildren(el('h3','Review proposed changes'),el('p',
   'Checked '+reviewedRoute.legs.length+' driving legs, including the final drive, and '+stops.length+' stops. Select any options you want to apply.'));
+ const budget=el('div',null,{class:'np-review-budget'});host.append(budget);
+ const categories=[['Driving issues',['campground']],['Campground stays',['stay','duration']],['Additional destinations',['destination']],['Attractions & activities',['activity','sightStop']]];
+ const panels=new Map();
+ for(const [label,kinds] of categories){const panel=el('details',null,{class:'np-review-category'});panel.open=label!=='Attractions & activities';panel.append(el('summary',label));host.append(panel);for(const kind of kinds)panels.set(kind,panel);}
+ const previewDays=()=>{let days=1+stops.reduce((n,s)=>n+s.nights,0);for(const g of groups){if(g.kind==='duration'&&g.shorten?.checked){const s=stops[g.index],added=groups.filter(a=>a.kind==='activity'&&a.index===g.index).flatMap(a=>(a.inputs||[]).filter(i=>i.radio.checked).map(i=>i.c));days-=s.nights-Math.min(s.nights,recommendedStay({...s,activities:[...s.activities,...added]},basics.pace));}if(g.kind==='campground'&&g.inputs?.some(i=>i.radio.checked))days++;if(g.kind==='destination'&&g.include?.checked)days+=g.stop.nights;}return days;};
+ const updateBudget=()=>{const days=previewDays(),delta=basics.days-days;budget.textContent='Requested: '+basics.days+' days · Proposed: '+days+' days · '+(delta>0?delta+' days remaining':delta<0?(-delta)+' days over target':'Target met');};
+ host.addEventListener('change',updateBudget);
  for(const [i,group] of groups.entries()){
   const {choices,unavailable,partial}=group.result;
   if(!choices.length&&['activity','sightStop'].includes(group.kind)&&!unavailable)continue;
   const section=el('section',null,{class:'np-result'});section.append(el('h4',group.title));
   if(group.summary)section.append(el('p',group.summary));
   if(partial)section.append(el('p','Some search sources were unavailable.'));
-  if(group.kind==='duration'){
+  if(group.kind==='destination'){
+   const include=input('checkbox');include.checked=false;group.include=include;const label=el('label',null,{class:'np-check'});label.append(include,' Add this park and campground stay');section.append(label);
+  }else if(group.kind==='duration'){
    const shorten=input('checkbox');shorten.checked=false;
    const label=el('label',null,{class:'np-check'});label.append(shorten,' Reduce to '+group.target+' night(s) and free '+(stops[group.index].nights-group.target)+' day(s)');
    section.append(label,el('p','Keep the stay unchanged if you prefer leisure time or have a reservation.'));group.shorten=shorten;
@@ -644,8 +683,10 @@ async function reviewTrip(host){
     (group.inputs??=[]).push({radio,c});
    }
   }
-  host.append(section);
+  (panels.get(group.kind)||host).append(section);
  }
+ for(const panel of new Set(panels.values()))if(!panel.querySelector('section'))panel.append(el('p',panel===panels.get('destination')?'No additional road-feasible campground suggestions verified from available regional catalog data.':'No changes proposed.',{class:'np-muted'}));
+ updateBudget();
  if(!host.querySelector('section'))host.append(el('p','No additions are proposed for the current route and stops.'));
  const buttons=el('div',null,{class:'np-actions'});
  buttons.append(btn('Apply selected changes',()=>run(async()=>{
@@ -670,10 +711,17 @@ async function reviewTrip(host){
   for(const group of groups.filter(g=>g.kind==='duration'&&g.shorten?.checked)){
    const s=revised[group.index];s.nights=Math.min(s.nights,recommendedStay(s,basics.pace));s.manualNights=true;
   }
+  for(const g of groups.filter(g=>g.kind==='destination'&&g.include?.checked)){
+   if(insertions.has(g.index))throw Error('Choose only one new stop per driving leg in this review.');
+   const name=g.stop.campground.name.toLowerCase();if(picked.has(name))throw Error('Choose each campground only once.');picked.add(name);insertions.set(g.index,g.stop);
+  }
   const proposed=[];
   revised.forEach((s,i)=>{if(insertions.has(i))proposed.push(insertions.get(i));proposed.push(s);});
   if(insertions.has(revised.length))proposed.push(insertions.get(revised.length));
   if(proposed.length>100||C.buildTrip({...current,stops:proposed}).length>120)throw Error('Select fewer overnight additions to stay within 100 stops and 120 days.');
+  const proposedDays=C.buildTrip({...current,stops:proposed}).length;
+  if(proposedDays>basics.days)throw Error('The proposed trip exceeds your '+basics.days+'-day target. Remove some additions or adjust the trip duration.');
+  if(proposedDays<basics.days&&!window.confirm('This proposal is '+proposedDays+' days, leaving '+(basics.days-proposedDays)+' of your requested days unused. Apply anyway?'))return;
   const routingChanged=insertions.size||groups.some(g=>g.kind==='stay'&&g.inputs?.some(i=>i.radio.checked));
   const nextRoute=routingChanged?await calculateRoute(basics,proposed):reviewedRoute;
   if(model!==current||!host.isConnected)return;
