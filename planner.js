@@ -233,7 +233,7 @@ function showForm(){
  if(selected.length&&!states.length)chosen=selected.filter(x=>x.kind==='park').map(x=>x.place);
  for(const region of states.slice(1)){const candidates=await parksInState(region,parks);const choice=pick(candidates)[0];if(!choice)throw Error('No feasible mapped park found in '+region.name+'. Increase duration or choose a specific park.');if(!chosen.some(p=>p.id===choice.id))chosen.push(choice);}
  if(!chosen.length&&!selected.length)throw Error('No catalog route fits those driving preferences. Increase the distance or choose a closer ending point.');
- const selected=discovery.selected;const chosenPark=selected.find(x=>x.kind==='park')?.place;const anchorParkId=chosenPark?.id||basics.destination?.park?.id||(basics.destination?.code?chosen[0]?.id:null)||null;model={version:1,basics,stops:[],route:null};for(const p of chosen){say('Finding stays and attractions near '+p.name+'…');const stop=await createStop(p);
+ const chosenPark=selected.find(x=>x.kind==='park')?.place;const anchorParkId=chosenPark?.id||basics.destination?.park?.id||(basics.destination?.code?chosen[0]?.id:null)||null;model={version:1,basics,stops:[],route:null};for(const p of chosen){say('Finding stays and attractions near '+p.name+'…');const stop=await createStop(p);
   const anchor=basics.destination;
   if(anchor?.type && p===anchor.park){
    if(anchor.type==='attraction'){stop.options=[anchor.place,...stop.options.filter(a=>a.id!==anchor.place.id)];stop.activities=[anchor.place];}
