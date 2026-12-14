@@ -47,7 +47,9 @@
 <link rel="stylesheet" href="./trip-views.css?v=daily-plan-1">
 <link rel="stylesheet" href="./planner.css?v=trip-reservations-1">
 <link rel="stylesheet" href="./catalog-admin.css?v=catalog-manager-11">
-</head>
+<style>
+.np-list-nights{display:flex!important;align-items:center;gap:2px;flex-wrap:nowrap}.np-list-nights .btn{padding:3px 5px;min-width:20px;line-height:1.15}.np-list-nights input{width:36px!important;min-width:0;padding:4px 2px!important;text-align:center;appearance:textfield}.np-list-nights input::-webkit-inner-spin-button,.np-list-nights input::-webkit-outer-spin-button{appearance:none}.np-stop-detail-grid{display:flex!important;flex-direction:column;gap:14px}.np-stop-plans,.np-stop-stay{min-width:0}.np-stop-stay{border-top:1px solid #d8ddd8;padding-top:12px}.np-drive-cell small{display:block}
+</style></head>
 <body>
 <div class="app">
 <header class="top"><div class="topin"><button class="npt-brand" type="button" onclick="showHome()"><img class="logo npt-logo" src="./npt-logo.webp" width="72" height="72" alt="National Park Trip logo"><span>National Park Trip</span></button><nav class="topactions" aria-label="Main navigation"><button class="topbtn" id="nptMyTrips">My Trips</button><button class="topbtn primary" id="nptNewTrip">+ New Trip</button><button class="topbtn" id="nptCatalogButton" hidden>Catalog Manager</button></nav></div></header>
@@ -353,7 +355,7 @@ if (!isAuthCallback && !checkShared() && !location.hash.startsWith("#public=") &
 <script src="./cloud.js?v=trip-reservations-1" defer></script>
 <script src="./catalog-admin.js?v=catalog-manager-14" defer></script>
 <script src="./planner-core.js?v=route-stop-park-label-1" defer></script>
-<script src="./planner.js?v=regional-planner-4" defer></script>
+<script src="./planner.js?v=itinerary-editor-5" defer></script>
 </body>
 </html>
 
