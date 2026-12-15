@@ -2,6 +2,26 @@
 (()=>{'use strict';
 const C=window.NptPlannerCore, $=(s,r=document)=>r.querySelector(s);
 let root,body,status,map,layer,model=null,editing=null,busy=false,dirty=false,op=0,originFocus,geometry=null,parameterPanelOpen=false,editorResize;
+let planningBaseline=null;
+function planningSnapshot(m){
+ const b=m.basics,places=[...requiredRegions(b).map(s=>({key:'state:'+s.code,name:s.name})),...requiredParks(b).map(p=>({key:'park:'+(p.id||p.name),name:p.name}))].sort((a,b)=>a.key.localeCompare(b.key));
+ const loc=x=>({name:x?.name||'',point:x?.point||null});
+ return {days:b.days,places,start:loc(b.start),end:loc(b.end),vehicle:{type:b.vehicle?.type||'car',length:b.vehicle?.rvLength??null},hours:b.hours??null,distance:b.distance??null,date:b.date||'',budget:b.budget??null,pets:b.pets||'',safety:!!b.safetyReview,stops:m.stops.map(s=>({name:s.park?.name||'',camp:s.campground?.name||'',nights:s.nights,activities:(s.activities||[]).map(a=>a.name),draft:!!s.draft}))};
+}
+function planningChanges(before,after){
+ const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b),out=[];
+ const add=(label,detail,full)=>out.push({label,detail,full});
+ if(before.days!==after.days)add('Duration',before.days+' → '+after.days+' days',true);
+ const added=after.places.filter(p=>!before.places.some(q=>q.key===p.key)),removed=before.places.filter(p=>!after.places.some(q=>q.key===p.key));
+ if(added.length||removed.length)add('Required destinations',[added.length?'Added: '+added.map(p=>p.name).join(', '):'',removed.length?'Removed: '+removed.map(p=>p.name).join(', '):''].filter(Boolean).join(' · '),true);
+ for(const [key,label] of [['start','Starting point'],['end','Ending point']])if(!equal(before[key],after[key]))add(label,before[key].name+' → '+after[key].name,true);
+ if(!equal(before.vehicle,after.vehicle))add('Vehicle','Type or equipment length changed',true);
+ if(before.hours!==after.hours||before.distance!==after.distance)add('Driving preferences','Hours or mileage changed',true);
+ if(before.date!==after.date)add('Departure date',(before.date||'Not set')+' → '+(after.date||'Not set'),false);
+ if(before.budget!==after.budget||before.pets!==after.pets||before.safety!==after.safety)add('Advanced preferences','Budget, pets or safety changed',false);
+ if(!equal(before.stops,after.stops))add('Itinerary edits','Stops, campgrounds, nights or activities changed',false);
+ return out;
+}
 const db=()=>window.nptCloud.db;
 function el(tag,text,attrs={}){const e=document.createElement(tag);if(text!=null)e.textContent=text;for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);return e;}
 function btn(text,fn,primary=false){const e=el('button',text,{type:'button',class:'btn'+(primary?' primary':'')});e.onclick=fn;return e;}
@@ -91,7 +111,7 @@ window.nptNearbyActivities=async (center,radius,term)=>{
 window.openNptPlanner=async function(trip=null){
  if(!window.nptCloud?.signedIn()){window.startWizard();return;}
  window.closeNptWalk?.();window.showHome?.();
- editing=trip;dirty=false;model=trip?.preferences?.planner?JSON.parse(JSON.stringify(trip.preferences.planner)):trip?C.fromTrip(window.nptCloud.editorSource(trip)):null;geometry=null;op++;shell(trip?'Edit itinerary':'Plan a new trip');
+ editing=trip;dirty=false;planningBaseline=null;model=trip?.preferences?.planner?JSON.parse(JSON.stringify(trip.preferences.planner)):trip?C.fromTrip(window.nptCloud.editorSource(trip)):null;geometry=null;op++;shell(trip?'Edit itinerary':'Plan a new trip');
  if(model){
   model.stops.filter(s=>!s.draft).forEach((s,i)=>{
    s.reservationId ||= trip.segments?.[i]?.reservationId||'stop-'+(trip.segments?.[i]?.sequence??i+1);
@@ -612,7 +632,7 @@ async function durationReplan(host){
  host.replaceChildren(el('h3','Replace itinerary with revised plan'),el('p','Current itinerary: '+oldDays+' days → Requested: '+basics.days+' days → Proposed: '+days+' days. '+(days<basics.days?(basics.days-days)+' unallocated days. ':days>basics.days?(days-basics.days)+' days over target. ':'Duration target met. ')+issues+' driving issues.'));
  const problems=[...missing.map(p=>'Required destination missing: '+p.name),...draft.stops.map(s=>accommodationIssue(s,basics.vehicle)).filter(Boolean),...(days>basics.days?['Proposed duration exceeds target.']:[])];
  if(problems.length)host.append(el('p','Cannot replace itinerary: '+problems.join(' · '),{class:'np-warning'}));
- const apply=btn('Replace itinerary — '+days+' days',()=>run(async()=>{if(model!==original||!host.isConnected)throw Error('The itinerary changed. Recalculate again.');if(problems.length)throw Error(problems.join(' · '));if(days<basics.days&&!window.confirm('Apply with '+(basics.days-days)+' unallocated days?'))return;model=draft;model.durationReplan=false;model.routePending=false;model.legacyRoutingUnchanged=false;geometry=draft.route.geometry;dirty=true;await render();say('Itinerary replaced: '+oldDays+' → '+days+' days. Review the updated stops and click Save.');}),true);
+ const apply=btn('Replace itinerary — '+days+' days',()=>run(async()=>{if(model!==original||!host.isConnected)throw Error('The itinerary changed. Recalculate again.');if(problems.length)throw Error(problems.join(' · '));if(days<basics.days&&!window.confirm('Apply with '+(basics.days-days)+' unallocated days?'))return;model=draft;model.durationReplan=false;model.routePending=false;model.legacyRoutingUnchanged=false;geometry=draft.route.geometry;dirty=true;planningBaseline=planningSnapshot(model);await render();say('Itinerary replaced: '+oldDays+' → '+days+' days. Review the updated stops and click Save.');}),true);
  apply.disabled=problems.length>0;
  host.append(apply);
  const table=el('table'),head=el('tr');for(const h of ['Park / destination','Campground','Nights','Priority'])head.append(el('th',h));table.append(head);
@@ -825,6 +845,7 @@ async function reviewTrip(host){
  for(const g of groups.filter(g=>g.kind==='campground')){exceptions.delete(g.exceptionKey);if(g.ignore?.checked)exceptions.add(g.exceptionKey);}
  model.ignoredDriveLegs=[...exceptions].filter(key=>nextRoute.legs.some((leg,i)=>driveExceptionKey(basics,proposed,i)===key&&exceedsDriveLimits(leg.distance,leg.duration,basics)));
  model.stops=proposed;model.route=nextRoute;model.routePending=false;model.legacyRoutingUnchanged=false;if(proposedDays===basics.days)model.durationReplan=false;
+ planningBaseline=planningSnapshot(model);
   geometry=nextRoute.geometry;dirty=true;await render();
   const remaining=nextRoute.legs.filter((l,i)=>exceedsDriveLimits(l.distance,l.duration,basics)&&!model.ignoredDriveLegs.includes(driveExceptionKey(basics,proposed,i))).length;
   const unused=Math.max(0,basics.days-C.buildTrip(model).length);say('Recalculated draft. '+(remaining?remaining+' driving legs still exceed your preferences. ':'')+(unused?unused+' day(s) available for additional destinations. ':'')+'Save to keep these changes.');
@@ -929,6 +950,7 @@ async function render(){
  if(!model.route&&!model.routePending&&!resolvedStops().some(s=>roadInaccessiblePark(s.park)&&s.nights>0)){say('Calculating roads and driving distances…');try{await route(false);}catch(e){routingError=e.message;}}
  if(!root||op!==renderOp||model!==renderModel)return;
  resolvedStops().forEach(s=>{s.reservationId ||= crypto.randomUUID();});
+ if(!planningBaseline)planningBaseline=planningSnapshot(model);
  editorResize?.disconnect();map?.remove();map=null;body.classList.add('np-editor-wrap');body.replaceChildren();const t=C.buildTrip({...model,stops:resolvedStops()}),summary=el('div',null,{class:'np-summary'});summary.append(el('strong',t.name),el('span',`Requested: ${model.basics.days??t.length} days · Planned: ${t.length} days · ${model.stops.length} stops`),el('span',model.basics.date?'Start date: '+new Date(model.basics.date+'T12:00:00Z').toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric',timeZone:'UTC'}):'Start date: Not set',{class:'np-muted'}));
  const review=el('section',null,{class:'np-search',hidden:''});
  const tools=el('div',null,{class:'np-plan-tools'}),actions=el('div',null,{class:'np-actions'}),add=btn('+ Add stop',()=>{insert.hidden=!insert.hidden;if(!insert.hidden)position.focus();});add.classList.add('np-add-stop');const insert=el('div',null,{class:'np-add-control',hidden:''}),position=input('number',1,{min:1,max:model.stops.length+1,step:1,'aria-label':'New stop position'});insert.append(field('Position (1–'+(model.stops.length+1)+')',position),btn('Insert row',()=>run(async()=>{const n=Number(position.value);if(!Number.isInteger(n)||n<1||n>model.stops.length+1)throw Error('Enter a stop position from 1 to '+(model.stops.length+1)+'.');await addBlankStop(n-1);})),btn('Cancel',()=>{insert.hidden=true;position.value='1';add.focus();}));actions.append(add,insert,btn('Incorporate changes',()=>run(()=>reviewTrip(review))),btn('Recalculate entire trip',()=>run(async()=>{if(model.stops.some(s=>s.draft))throw Error('Finish or remove empty stop rows before rebuilding.');await durationReplan(review);} )),btn(editing?'Save changes':'Save private trip',()=>run(save),true));tools.append(actions);
@@ -937,7 +959,18 @@ async function render(){
  const toolbar=el('div',null,{class:'np-editor-toolbar'}),toolbarRow=el('div',null,{class:'np-editor-toolbar-row'});
  toolbarRow.append(summary,tools);toolbar.append(toolbarRow,status);
  const settings=el('div',null,{class:'np-editor-settings'});
- body.append(toolbar,settings,review);const absentRegions=missingDestinations(model.basics,resolvedStops());if(absentRegions.length){const notice=el('div',null,{class:'np-limit-alert'});notice.append(el('strong','⚠ Required destinations missing: '+absentRegions.map(s=>s.name).join(', ')),btn('Review destinations',()=>run(()=>reviewTrip(review))));settings.append(notice);}const accommodationProblems=resolvedStops().filter(s=>accommodationIssue(s,model.basics.vehicle));if(accommodationProblems.length){const notice=el('div',null,{class:'np-limit-alert'});notice.append(el('strong','⚠ '+accommodationProblems.length+' overnight accommodation issue(s)'),btn('Resolve accommodation',()=>run(()=>reviewTrip(review))));settings.append(notice);}
+ body.append(toolbar,settings,review);
+ const changeList=planningChanges(planningBaseline,planningSnapshot(model));
+ if(model.durationReplan&&!changeList.some(x=>x.label==='Duration'))changeList.push({label:'Duration',detail:'Revised duration needs a new plan',full:true});
+ if(model.routePending&&!changeList.length)changeList.push({label:'Route edits',detail:'Driving route needs updating',full:false});
+ if(changeList.length){
+  const full=changeList.some(x=>x.full),box=el('section',null,{class:'np-change-advice','aria-label':'Planning recommendation'});
+  box.append(el('h3','Changes to your trip'));const list=el('ul');for(const item of changeList)list.append(el('li',item.label+': '+item.detail));box.append(list);
+  box.append(el('p',full?'Recommended: Recalculate entire trip — reconsider destinations and stays using your new requirements.':'Recommended: Incorporate changes — retain your itinerary and review targeted changes.'));
+  box.append(btn(full?'Recalculate entire trip':'Incorporate changes',()=>run(async()=>{if(full){if(model.stops.some(s=>s.draft))throw Error('Finish or remove empty stop rows before rebuilding.');await durationReplan(review);}else await reviewTrip(review);}),true));
+  settings.append(box);
+ }
+ const absentRegions=missingDestinations(model.basics,resolvedStops());if(absentRegions.length){const notice=el('div',null,{class:'np-limit-alert'});notice.append(el('strong','⚠ Required destinations missing: '+absentRegions.map(s=>s.name).join(', ')),btn('Review destinations',()=>run(()=>reviewTrip(review))));settings.append(notice);}const accommodationProblems=resolvedStops().filter(s=>accommodationIssue(s,model.basics.vehicle));if(accommodationProblems.length){const notice=el('div',null,{class:'np-limit-alert'});notice.append(el('strong','⚠ '+accommodationProblems.length+' overnight accommodation issue(s)'),btn('Resolve accommodation',()=>run(()=>reviewTrip(review))));settings.append(notice);}
  say(model.routePending?'Route changes pending. Select Incorporate changes to review your edits and recalculate the route.':routingError?'Road routing unavailable: '+routingError+' Distances are not shown until a route is found.':'');
  if(editing&&sharing){
   const privacy=el('details',null,{class:'np-privacy-details'});
