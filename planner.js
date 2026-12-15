@@ -1,6 +1,19 @@
 /* Catalog-backed route proposal and nearby campground editor. */
 (()=>{'use strict';
-const C=window.NptPlannerCore, $=(s,r=document)=>r.querySelector(s);
+let C=window.NptPlannerCore;
+const $=(s,r=document)=>r.querySelector(s);
+let coreLoading=null;
+async function ensurePlannerCore(){
+ const valid=api=>api&&['chooseParks','miles','point','fit','buildTrip','fromTrip','parkName','hookups'].every(k=>typeof api[k]==='function');
+ if(valid(window.NptPlannerCore)){C=window.NptPlannerCore;return C;}
+ if(!coreLoading)coreLoading=new Promise((resolve,reject)=>{
+  const script=document.createElement('script');script.src='./planner-core.js?v=core-recovery-32';
+  script.onload=()=>valid(window.NptPlannerCore)?resolve(window.NptPlannerCore):reject(Error('Planner calculations did not initialize. Please refresh and retry.'));
+  script.onerror=()=>{script.remove();reject(Error('Unable to load planner calculations. Check your connection and retry.'));};
+  document.head.append(script);
+ }).finally(()=>{coreLoading=null;});
+ C=await coreLoading;return C;
+}
 let root,body,status,map,layer,model=null,editing=null,busy=false,dirty=false,op=0,originFocus,geometry=null,parameterPanelOpen=false,editorResize;
 let planningBaseline=null;
 function planningSnapshot(m){
@@ -32,7 +45,7 @@ function placeDetailsUrl(place){const url=place?.official_url||place?.reservatio
 function say(text){if(status){status.textContent=text;status.hidden=!text;}}
 async function query(q){const {data,error}=await q;if(error)throw Error(error.message);return data||[];}
 function lock(value){busy=value;root?.querySelectorAll('button,input,select,textarea').forEach(b=>b.disabled=value||b.dataset.boundary==='true');}
-async function run(fn){if(busy)return;lock(true);try{await fn();}catch(e){say(e.message||'Something went wrong. Please try again.');status?.scrollIntoView({block:'center',behavior:'smooth'});}finally{lock(false);}}
+async function run(fn){if(busy)return;lock(true);try{await ensurePlannerCore();await fn();}catch(e){say(e.message||'Something went wrong. Please try again.');status?.scrollIntoView({block:'center',behavior:'smooth'});}finally{lock(false);}}
 function close(force=false){if(busy&&!force)return;if(dirty&&!confirm('Discard your unsaved itinerary changes?'))return;op++;editorResize?.disconnect();map?.remove();map=null;const sharing=document.querySelector('#ownerShare');if(sharing){document.querySelector('#viewer')?.append(sharing);sharing.style.display='none';}root?.remove();root=null;document.body.style.overflow='';originFocus?.focus();}
 window.closeNptPlanner=()=>close(true);
 function shell(title){editorResize?.disconnect();if(root){map?.remove();map=null;root.remove();}originFocus=document.activeElement;root=el('section',null,{class:'npt-planner','role':'dialog','aria-modal':'true','aria-label':title});const h=el('header',null,{class:'np-head'});const brand=el('div',null,{class:'np-editor-brand'});brand.append(el('img',null,{src:'./npt-logo.webp',alt:'National Park Trip logo',width:68,height:68}),el('div','National Park Trip',{class:'np-editor-brand-name'}),el('h2',title));h.append(brand,btn('Close',close));body=el('div',null,{class:'np-wrap'});status=el('p','',{class:'np-status',role:'status','aria-live':'polite'});root.append(h,body);document.body.append(root);document.body.style.overflow='hidden';root.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();close();}if(e.key==='Tab'){const fs=[...root.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea,a[href]')].filter(x=>x.offsetParent!==null);if(e.shiftKey&&document.activeElement===fs[0]){e.preventDefault();fs.at(-1)?.focus();}else if(!e.shiftKey&&document.activeElement===fs.at(-1)){e.preventDefault();fs[0]?.focus();}}});h.querySelector('button').focus();}
@@ -118,6 +131,7 @@ window.nptNearbyActivities=async (center,radius,term)=>{
 };
 window.openNptPlanner=async function(trip=null){
  if(!window.nptCloud?.signedIn()){window.startWizard();return;}
+ try{await ensurePlannerCore();}catch(e){window.alert(e.message);return;}
  window.closeNptWalk?.();window.showHome?.();
  editing=trip;dirty=false;planningBaseline=null;model=trip?.preferences?.planner?JSON.parse(JSON.stringify(trip.preferences.planner)):trip?C.fromTrip(window.nptCloud.editorSource(trip)):null;geometry=null;op++;shell(trip?'Edit itinerary':'Plan a new trip');
  if(model){
