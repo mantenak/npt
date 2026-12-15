@@ -221,17 +221,39 @@ function destinationField(){
 }
 
 function planRegions(groups,basics,distance,tripType,explicit=[]){
- const chosen=[...explicit],notices=[],start=basics.start.point,end=basics.end.point;
- const budget=Math.max(25,distance),limit=Math.max(1,Math.min(8,Math.floor((basics.days-1)/2)));
+ const notices=[],start=basics.start.point,end=basics.end.point;
+ const budget=Math.max(25,distance),limit=Math.max(explicit.length,Math.min(12,Math.max(groups.length,Math.floor((basics.days-1)/2))));
  const point=p=>C.point(p),provisional=p=>p.metadata?.coverage_status==='inventory_record_needs_agency_validation';
- const eligible=p=>p.latitude!=null&&p.longitude!=null&&!/isle royale|dry tortugas|channel islands|national park of american samoa|virgin islands national park|mackinac (island|state park)/i.test(p.name)&&(!provisional(p)||/\bstate park\b/i.test(p.name)&&!/(addition|\binn\b|\btrail\b)/i.test(p.name));
- function ordered(list){const remaining=[...list],out=[];let current=start;while(remaining.length){remaining.sort((a,b)=>C.miles(current,point(a))-C.miles(current,point(b)));const p=remaining.shift();out.push(p);current=point(p);}return out;}
- function required(list){const route=[start,...ordered(list).map(point),end];return list.length+route.slice(1).reduce((sum,p,i)=>sum+Math.max(0,Math.ceil(C.miles(route[i],p)*1.5/budget)-1),0)+1;}
+ const eligible=p=>p.latitude!=null&&p.longitude!=null&&!roadInaccessiblePark(p)&&!/national park of american samoa|virgin islands national park/i.test(p.name)&&(!provisional(p)||/\bstate park\b/i.test(p.name)&&!/(addition|\binn\b|\btrail\b)/i.test(p.name));
  const pool=groups.map(g=>({...g,parks:g.parks.filter(eligible).filter(p=>tripType!=='state'||p.designation==='state_park')}));
- function options(g){return g.parks.filter(p=>!chosen.some(x=>x.id===p.id||C.miles(point(x),point(p))<15)).map(p=>({p,days:required([...chosen,p]),score:Math.min(...[start,...chosen.map(point)].map(x=>C.miles(x,point(p))))+C.miles(point(p),end)*.25-parkPriorityBonus(p)+(provisional(p)?10:0)})).filter(x=>x.days<=basics.days).sort((a,b)=>compareParkPriority(a.p,b.p)||a.score-b.score);}
- for(const g of pool){if(chosen.some(p=>parkInState(p,g.region)))continue;const candidate=options(g)[0];if(candidate)chosen.push(candidate.p);else notices.push('No suitable road-trip stop could be suggested for '+g.region.name+' with the current catalog and trip limits.');}
- while(chosen.length<limit){const candidates=pool.flatMap(g=>options(g)).sort((a,b)=>compareParkPriority(a.p,b.p)||a.score-b.score);if(!candidates.length)break;chosen.push(candidates[0].p);}
- return {chosen:ordered(chosen),notices};
+ const all=[...new Map(pool.flatMap(g=>g.parks).map(p=>[p.id||p.name,p])).values()];
+ function ordered(list){const remaining=[...list],out=[];let current=start;while(remaining.length){remaining.sort((a,b)=>C.miles(current,point(a))-C.miles(current,point(b)));const p=remaining.shift();out.push(p);current=point(p);}return out;}
+ function estimate(list){const route=[start,...ordered(list).map(point),end],legs=route.slice(1).map((p,i)=>C.miles(route[i],p)*1.5);return {days:list.length+legs.reduce((sum,d)=>sum+Math.max(0,Math.ceil(d/budget)-1),0)+1,miles:legs.reduce((n,d)=>n+d,0)};}
+ const unique=list=>[...new Map(list.map(p=>[p.id||p.name,p])).values()];
+ const covered=list=>pool.filter(g=>list.some(p=>parkInState(p,g.region))).length;
+ const histogram=list=>[1,2,3,4,5,6].map(t=>list.filter(p=>parkPriority(p)===t).length);
+ const cmp=(a,b)=>{const coverage=covered(b)-covered(a);if(coverage)return coverage;const x=histogram(a),y=histogram(b);for(let i=0;i<x.length;i++)if(x[i]!==y[i])return y[i]-x[i];const ar=[...a].sort(compareParkPriority),br=[...b].sort(compareParkPriority);for(let i=0;i<Math.min(ar.length,br.length);i++){const d=compareParkPriority(ar[i],br[i]);if(d)return d;}return estimate(a).miles-estimate(b).miles;};
+ const seeds=[unique(explicit)];
+ // Evaluate high-priority anchors across the entire requested geography before optimizing local distances.
+ for(const p of [...all].sort(compareParkPriority).filter(p=>parkPriority(p)<=3).slice(0,48)){const list=unique([...explicit,p]);if(estimate(list).days<=basics.days)seeds.push(list);}
+ let beam=seeds.sort(cmp).slice(0,32),best=beam[0]||[];
+ for(let depth=0;depth<limit;depth++){
+  const next=[];
+  for(const list of beam){
+   if(list.length>=limit)continue;
+   const e=estimate(list);
+   const candidates=all.filter(p=>!list.some(q=>sameRequiredPark(p,q))).map(p=>({p,trial:[...list,p]})).filter(x=>estimate(x.trial).days<=basics.days);
+   candidates.sort((a,b)=>Number(covered(b.trial)>covered(list))-Number(covered(a.trial)>covered(list))||compareParkPriority(a.p,b.p)||(estimate(a.trial).miles-e.miles)-(estimate(b.trial).miles-e.miles));
+   for(const x of candidates.slice(0,12))next.push(x.trial);
+  }
+  if(!next.length)break;
+  const distinct=new Map(next.map(list=>[list.map(p=>String(p.id||p.name)).sort().join('|'),list]));
+  beam=[...distinct.values()].sort(cmp).slice(0,32);if(cmp(beam[0],best)<0)best=beam[0];
+ }
+ for(const g of pool)if(!best.some(p=>parkInState(p,g.region)))notices.push('No estimated route meeting the current limits covers '+g.region.name+'. Review destination priorities or driving limits.');
+ const omitted=all.filter(p=>parkPriority(p)<=2&&!best.some(q=>sameRequiredPark(p,q))).sort(compareParkPriority);
+ if(omitted.length)notices.push('High-priority alternatives not selected by the estimated route: '+omitted.slice(0,8).map(p=>p.name).join(', ')+'.');
+ return {chosen:ordered(best),notices};
 }
 
 function estimatedActivityMinutes(a){
@@ -684,7 +706,7 @@ async function durationReplan(host,decisions=null){
  for(const s of draft.stops){const row=el('tr');for(const value of [s.park.name,s.campground?.name||'Day visit / address',String(s.nights),s.transit?'Transit':parkPriority(s.park)<6?'P'+parkPriority(s.park):'Unassessed'])row.append(el('td',value));table.append(row);}host.append(table);
  if(missing.length)host.append(el('p','Required destinations not met: '+missing.map(p=>p.name).join(', '),{class:'np-warning'}));
  if(regions.some(r=>r.code==='MI'))host.append(el('p','Isle Royale is a ferry excursion requiring a mainland base and confirmed seasonal sailing; not automatically included. Presque Isle Park is a municipal attraction, not a state park; catalog coverage may be incomplete.'));
- if(draft.accommodationNotices.length)host.append(el('p',draft.accommodationNotices.join(' ')));
+ if(plan.notices.length)host.append(el('p',plan.notices.join(' '),{class:'np-muted'}));if(draft.accommodationNotices.length)host.append(el('p',draft.accommodationNotices.join(' ')));
  host.append(btn('Revise destination priorities',()=>run(()=>durationReplan(host))),btn('Cancel — keep existing itinerary',()=>{host.hidden=true;}));host.scrollIntoView({block:'start'});
 }
 async function reviewTrip(host){
