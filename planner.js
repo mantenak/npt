@@ -470,11 +470,25 @@ function roadSamples(coords,targets){let total=0;const d=[0];for(let i=1;i<coord
 function draftEditor(s,host){
  const gap=gapFor(s);
  host.append(el('strong',gap.from.name+' → '+gap.to.name),el('p','Suggestions follow this row’s position in the itinerary.',{class:'np-muted'}));
- const kind=select([['campground','Campground'],['attraction','Attraction'],['address','Address']],s.kind);
+ const kind=select([['national_park','National park'],['state_park','State park'],['campground','Campground'],['attraction','Attraction / must-see site'],['address','Specific address']],s.kind);
  kind.setAttribute('aria-label','New stop type');
  kind.onchange=()=>run(async()=>{s.kind=kind.value;dirty=true;focusStop=s;await render();});
  host.append(field('What kind of stop?',kind));
- if(s.kind==='address'){
+ if(['national_park','state_park'].includes(s.kind)){
+  const result=el('div',null,{class:'np-gap-results','aria-live':'polite'}),term=input('search','',{placeholder:'Search park name',autocomplete:'off'}),search=btn('Search parks',()=>run(()=>findParks(false))),near=btn('Find parks near this route',()=>run(()=>findParks(true)));
+  async function findParks(byRoute){
+   result.replaceChildren(el('p','Finding parks…'));let q=db().from('npt_parks').select('id,name,region,designation,latitude,longitude,official_url,metadata').not('latitude','is',null).not('longitude','is',null);
+   q=s.kind==='national_park'?q.in('designation',['national_park','national_park_canada']):q.eq('designation','state_park');
+   if(!byRoute){const name=term.value.trim();if(name.length<2)throw Error('Enter at least two letters of the park name.');q=q.ilike('name','%'+name.replace(/[%_]/g,'')+'%');}
+   else{const a=gap.from.point,b=gap.to.point;const margin=1.5;q=q.gte('latitude',Math.min(a[0],b[0])-margin).lte('latitude',Math.max(a[0],b[0])+margin).gte('longitude',Math.min(a[1],b[1])-2).lte('longitude',Math.max(a[1],b[1])+2);}
+   const rows=await query(q.order('name').limit(byRoute?1000:60));const score=p=>C.miles(gap.from.point,C.point(p))+C.miles(C.point(p),gap.to.point)-C.miles(gap.from.point,gap.to.point);
+   const candidates=rows.filter(p=>!byRoute||score(p)<=80).sort((a,b)=>parkPriority(a)-parkPriority(b)||score(a)-score(b)).slice(0,20);
+   result.replaceChildren();if(!candidates.length)result.append(el('p','No matching mapped parks. Try a different search.'));
+   for(const p of candidates){const card=el('div',null,{class:'np-result'});card.append(el('strong',p.name),el('p',[p.region,parkPriority(p)<6?'P'+parkPriority(p):'Unassessed',roadInaccessiblePark(p)?'Separate non-road access required':null].filter(Boolean).join(' · ')),link('Park details',placeDetailsUrl(p)),btn('Add park',()=>run(()=>fillDraft(s,p)),true));result.append(card);}
+  }
+  term.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();search.click();}};
+  host.append(field('Find a park by name',term),search,near,result);
+ }else if(s.kind==='address'){
   const address=locationField('Address for new stop');
   host.append(address.box,btn('Use this address',()=>run(async()=>{
    const x=address.get();
@@ -503,7 +517,7 @@ function draftEditor(s,host){
  }
  host.append(btn('Remove empty row',()=>run(async()=>{model.stops.splice(model.stops.indexOf(s),1);dirty=true;await render();})));
 }
-async function fillDraft(s,place){if(C.buildTrip({...model,stops:resolvedStops()}).length+s.nights>120)throw Error('This stop would exceed 120 days. Reduce other nights first.');s.park={id:null,name:place.name,latitude:place.latitude,longitude:place.longitude,official_url:place.official_url};s.campground=s.kind==='campground'?place:null;s.activities=s.kind==='attraction'?[place]:[];s.options=[...s.activities];if(s.kind==='attraction')s.nights=0;delete s.draft;expandedStops.add(s);changed();focusStop=s;await render();say('Stop added. Select Recalculate trip when you finish editing.');}
+async function fillDraft(s,place){if(['national_park','state_park'].includes(s.kind)){if(roadInaccessiblePark(place))throw Error('This park requires separate non-road access. Select a road-accessible park; ferry excursion planning is not yet supported.');const planned=await createStop(place);if(!planned.campground)throw Error('No suitable campground found near '+place.name+'. Choose another park or add a campground separately.');const spare=Math.max(1,model.basics.days-C.buildTrip({...model,stops:resolvedStops()}).length);const schedule=activitySchedule(planned,spare,model.basics.pace);Object.assign(s,planned,{nights:schedule.nights,activities:schedule.activities,activityDays:schedule.days});delete s.draft;expandedStops.add(s);changed();focusStop=s;await render();say('Park and campground added. Select Incorporate changes to review driving and duration.');return;}if(C.buildTrip({...model,stops:resolvedStops()}).length+s.nights>120)throw Error('This stop would exceed 120 days. Reduce other nights first.');s.park={id:null,name:place.name,latitude:place.latitude,longitude:place.longitude,official_url:place.official_url};s.campground=s.kind==='campground'?place:null;s.activities=s.kind==='attraction'?[place]:[];s.options=[...s.activities];if(s.kind==='attraction')s.nights=0;delete s.draft;expandedStops.add(s);changed();focusStop=s;await render();say('Stop added. Select Recalculate trip when you finish editing.');}
 async function stopSuggestionCandidates(points,kind,radius,excluded){
  const jobs=points.flatMap(p=>kind==='campground'
   ?[campsNear(p,radius),mappedCampgrounds(p,radius)]
