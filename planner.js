@@ -68,6 +68,14 @@ async function searchMappedCampgrounds(term,point,radius){
 }
 const parkDesignations=['national_park','national_park_canada','state_park'];
 function parkPriority(p){const m=p?.metadata||{};return p?.designation==='national_park'||p?.designation==='national_park_canada'?1:({P2:2,P3:3,P4:4,P5:5}[m.priority_tier]|| (mustSeeStatePark(p)?2:6));}
+function compareParkPriority(a,b){
+ const tier=parkPriority(a)-parkPriority(b);if(tier)return tier;
+ const score=p=>{const v=p?.metadata?.priority_score;return v!=null&&v!==''&&Number.isFinite(Number(v))?Number(v):-Infinity;};
+ const av=score(a),bv=score(b);if(av!==bv)return av>bv?-1:1;
+ const rank=p=>{const v=Number(p?.metadata?.priority_rank_in_state);return v>0?v:Infinity;};
+ if(a?.region===b?.region&&rank(a)!==rank(b))return rank(a)<rank(b)?-1:1;
+ return 0;
+}
 function parkPriorityBonus(p){return (7-parkPriority(p))*90;}
 function mustSeeStatePark(place){const m=place?.metadata||{};return place?.designation==='state_park'&&(m.must_see===true||m.trip_priority==='must_see'||m.priority==='must_see');}
 function requiredParks(basics){return basics.requiredParks??(basics.destination?.park?[basics.destination.park]:[]);}
@@ -220,9 +228,9 @@ function planRegions(groups,basics,distance,tripType,explicit=[]){
  function ordered(list){const remaining=[...list],out=[];let current=start;while(remaining.length){remaining.sort((a,b)=>C.miles(current,point(a))-C.miles(current,point(b)));const p=remaining.shift();out.push(p);current=point(p);}return out;}
  function required(list){const route=[start,...ordered(list).map(point),end];return list.length+route.slice(1).reduce((sum,p,i)=>sum+Math.max(0,Math.ceil(C.miles(route[i],p)*1.5/budget)-1),0)+1;}
  const pool=groups.map(g=>({...g,parks:g.parks.filter(eligible).filter(p=>tripType!=='state'||p.designation==='state_park')}));
- function options(g){return g.parks.filter(p=>!chosen.some(x=>x.id===p.id||C.miles(point(x),point(p))<15)).map(p=>({p,days:required([...chosen,p]),score:Math.min(...[start,...chosen.map(point)].map(x=>C.miles(x,point(p))))+C.miles(point(p),end)*.25-parkPriorityBonus(p)+(provisional(p)?10:0)})).filter(x=>x.days<=basics.days).sort((a,b)=>a.score-b.score);}
+ function options(g){return g.parks.filter(p=>!chosen.some(x=>x.id===p.id||C.miles(point(x),point(p))<15)).map(p=>({p,days:required([...chosen,p]),score:Math.min(...[start,...chosen.map(point)].map(x=>C.miles(x,point(p))))+C.miles(point(p),end)*.25-parkPriorityBonus(p)+(provisional(p)?10:0)})).filter(x=>x.days<=basics.days).sort((a,b)=>compareParkPriority(a.p,b.p)||a.score-b.score);}
  for(const g of pool){if(chosen.some(p=>parkInState(p,g.region)))continue;const candidate=options(g)[0];if(candidate)chosen.push(candidate.p);else notices.push('No suitable road-trip stop could be suggested for '+g.region.name+' with the current catalog and trip limits.');}
- while(chosen.length<limit){const candidates=pool.flatMap(g=>options(g)).sort((a,b)=>a.score-b.score);if(!candidates.length)break;chosen.push(candidates[0].p);}
+ while(chosen.length<limit){const candidates=pool.flatMap(g=>options(g)).sort((a,b)=>compareParkPriority(a.p,b.p)||a.score-b.score);if(!candidates.length)break;chosen.push(candidates[0].p);}
  return {chosen:ordered(chosen),notices};
 }
 
@@ -363,7 +371,7 @@ function showForm(){
  model.stops=sequenceStops(model.stops,basics.start.point,basics.end.point,anchorParkId);
  // Recover missing required states before allocating optional destinations.
  for(const region of missingRegions(basics,model.stops)){
-  const ranked=regionCandidates.filter(p=>parkInState(p,region)&&!roadInaccessiblePark(p)).sort((a,b)=>(Number(b.designation==='national_park')-Number(a.designation==='national_park'))||parkPriority(a)-parkPriority(b)||C.miles(basics.start.point,C.point(a))-C.miles(basics.start.point,C.point(b)));
+  const ranked=regionCandidates.filter(p=>parkInState(p,region)&&!roadInaccessiblePark(p)).sort((a,b)=>(Number(b.designation==='national_park')-Number(a.designation==='national_park'))||compareParkPriority(a,b)||C.miles(basics.start.point,C.point(a))-C.miles(basics.start.point,C.point(b)));
   for(const p of ranked.slice(0,8)){if(!missingRegions(basics,model.stops).some(x=>x.code===region.code)||model.stops.length>=basics.days-1)break;await addParkAsBaseOrStop(p);}
  }
  model.stops=sequenceStops(model.stops,basics.start.point,basics.end.point);
@@ -374,7 +382,7 @@ function showForm(){
   const transit=pts.slice(1).reduce((n,p,i)=>n+Math.max(0,Math.ceil(C.miles(pts[i],p)*1.5/planningDistance)-1),0);
   if(demand+transit>=basics.days-1||model.stops.length>=Math.min(30,basics.days-1))break;
   const score=p=>Math.min(...pts.map(q=>C.miles(q,C.point(p))))-parkPriorityBonus(p);
-  const next=regionCandidates.filter(p=>!attempted.has(p.id)&&Math.min(...pts.map(q=>C.miles(q,C.point(p))))<=planningDistance).sort((a,b)=>score(a)-score(b))[0];
+  const next=regionCandidates.filter(p=>!attempted.has(p.id)&&Math.min(...pts.map(q=>C.miles(q,C.point(p))))<=planningDistance).sort((a,b)=>compareParkPriority(a,b)||score(a)-score(b))[0];
   if(!next)break;attempted.add(next.id);
   say('Using remaining days to explore '+next.name+'…');await addParkAsBaseOrStop(next);
   model.stops=sequenceStops(model.stops,basics.start.point,basics.end.point);
@@ -482,7 +490,7 @@ function draftEditor(s,host){
    if(!byRoute){const name=term.value.trim();if(name.length<2)throw Error('Enter at least two letters of the park name.');q=q.ilike('name','%'+name.replace(/[%_]/g,'')+'%');}
    else{const a=gap.from.point,b=gap.to.point;const margin=1.5;q=q.gte('latitude',Math.min(a[0],b[0])-margin).lte('latitude',Math.max(a[0],b[0])+margin).gte('longitude',Math.min(a[1],b[1])-2).lte('longitude',Math.max(a[1],b[1])+2);}
    const rows=await query(q.order('name').limit(byRoute?1000:60));const score=p=>C.miles(gap.from.point,C.point(p))+C.miles(C.point(p),gap.to.point)-C.miles(gap.from.point,gap.to.point);
-   const candidates=rows.filter(p=>!byRoute||score(p)<=80).sort((a,b)=>parkPriority(a)-parkPriority(b)||score(a)-score(b)).slice(0,20);
+   const candidates=rows.filter(p=>!byRoute||score(p)<=80).sort((a,b)=>compareParkPriority(a,b)||score(a)-score(b)).slice(0,20);
    result.replaceChildren();if(!candidates.length)result.append(el('p','No matching mapped parks. Try a different search.'));
    for(const p of candidates){const card=el('div',null,{class:'np-result'});card.append(el('strong',p.name),el('p',[p.region,parkPriority(p)<6?'P'+parkPriority(p):'Unassessed',roadInaccessiblePark(p)?'Separate non-road access required':null].filter(Boolean).join(' · ')),link('Park details',placeDetailsUrl(p)),btn('Add park',()=>run(()=>fillDraft(s,p)),true));result.append(card);}
   }
@@ -626,7 +634,7 @@ async function durationReplan(host,decisions=null){
  const groups=await Promise.all(regions.map(async region=>({region,parks:await parksInState(region,null,true)})));
  const catalog=[...new Map(groups.flatMap(g=>g.parks).concat(requiredParks(basics)).map(p=>[p.id||p.name,p])).values()];
  const required=requiredParks(basics),special=catalog.filter(p=>parkPriority(p)===1&&roadInaccessiblePark(p));
- const optional=catalog.filter(p=>parkPriority(p)<=2&&!roadInaccessiblePark(p)&&!required.some(q=>sameRequiredPark(p,q))).sort((a,b)=>parkPriority(a)-parkPriority(b)||C.miles(basics.start.point,C.point(a))-C.miles(basics.start.point,C.point(b))).slice(0,12);
+ const optional=catalog.filter(p=>parkPriority(p)<=3&&!roadInaccessiblePark(p)&&!required.some(q=>sameRequiredPark(p,q))).sort((a,b)=>compareParkPriority(a,b)||C.miles(basics.start.point,C.point(a))-C.miles(basics.start.point,C.point(b))).slice(0,12);
  if(!decisions&&(special.length||optional.length>Math.max(2,Math.floor((basics.days-1)/2)))){
   host.replaceChildren(el('h3','Choose your destination priorities'),el('p','Your '+basics.days+'-day trip has competing high-priority destinations. Choose the parks you most want to visit before we build the itinerary. Required states and parks remain in effect.'));
   const choices=[];
@@ -652,7 +660,7 @@ async function durationReplan(host,decisions=null){
   for(const p of plan.chosen){if(draft.stops.length>=basics.days-1)break;if(draft.stops.some(s=>sameRequiredPark(s.park,p)))continue;await addParkAsBaseOrStop(p);}
   for(const region of missingRegions(basics,draft.stops)){
    const candidates=filteredGroups.find(g=>g.region.code===region.code)?.parks||[];
-   for(const p of [...candidates].sort((a,b)=>parkPriority(a)-parkPriority(b)||C.miles(basics.start.point,C.point(a))-C.miles(basics.start.point,C.point(b))).slice(0,8)){
+   for(const p of [...candidates].sort((a,b)=>compareParkPriority(a,b)||C.miles(basics.start.point,C.point(a))-C.miles(basics.start.point,C.point(b))).slice(0,8)){
     if(!missingRegions(basics,draft.stops).some(x=>x.code===region.code)||draft.stops.length>=basics.days-1)break;await addParkAsBaseOrStop(p);
    }
   }
@@ -752,19 +760,17 @@ async function reviewTrip(host){
    try{
     const regional=regions.length?await query(db().from('npt_parks').select('id,name,region,latitude,longitude,designation,official_url,metadata').in('region',regions).in('designation',['national_park','state_park']).not('latitude','is',null).not('longitude','is',null).limit(1000)):[];
     const parks=[...missingSpecific,...regional.filter(p=>!missingSpecific.some(q=>sameRequiredPark(p,q)))];
-    const highPriority=parks.filter(p=>parkPriority(p)<=2&&!stops.some(s=>[s.park,...(s.groupedParks||[])].some(q=>sameRequiredPark(p,q)))).sort((a,b)=>parkPriority(a)-parkPriority(b)||C.miles(basics.start.point,C.point(a))-C.miles(basics.start.point,C.point(b)));
+    const highPriority=parks.filter(p=>parkPriority(p)<=3&&!stops.some(s=>[s.park,...(s.groupedParks||[])].some(q=>sameRequiredPark(p,q)))).sort((a,b)=>compareParkPriority(a,b)||C.miles(basics.start.point,C.point(a))-C.miles(basics.start.point,C.point(b)));
     for(const p of highPriority){
      groups.push({kind:'priorityReview',title:p.name+' · P'+parkPriority(p),summary:roadInaccessiblePark(p)?'Separate transportation required. '+(/isle royale/i.test(p.name)?'Consider a mainland RV campground near Copper Harbor or Houghton and a ferry excursion. Ferry planning is not yet automated.':'Non-road access requires a separate plan.'):'High-priority destination. May require changing the existing route or replacing lower-priority stops.',result:{choices:[]},park:p});
     }
-    if(regions.includes('MI')&&!existing.has('presque isle park')){
-     groups.push({kind:'priorityReview',title:'Presque Isle Park · Marquette, Michigan',summary:'Municipal sightseeing attraction requested by the user, not a state park. Consider with a Marquette-area campground and Upper Peninsula route. Catalog and visit details require verification.',result:{choices:[]},manualAttraction:true});
-    }
+
     const bias=p=>(missingSpecific.some(q=>sameRequiredPark(p,q))?10000:0)+(missingRequired.some(s=>parkInState(p,s))?1000:0)+parkPriorityBonus(p);
     const candidates=parks.filter(p=>(missingSpecific.some(q=>sameRequiredPark(p,q))||!existing.has(p.name.toLowerCase()))&&!/isle royale|dry tortugas|channel islands|mackinac (island|state park)/i.test(p.name)&&(!p.metadata?.coverage_status||p.metadata.coverage_status!=='inventory_record_needs_agency_validation'||/\bstate park\b/i.test(p.name))).map(p=>{
      const point=C.point(p);let best=null;
      for(let i=0;i<locations.length-1;i++){const a=C.miles(locations[i].point,point),b=C.miles(point,locations[i+1].point),extra=a+b-C.miles(locations[i].point,locations[i+1].point);if(!best||extra<best.extra)best={index:i,extra,a,b};}
      return {p,...best};
-    }).filter(x=>missingSpecific.some(q=>sameRequiredPark(x.p,q))||x.extra<=45&&Math.min(x.a,x.b)<=100).sort((a,b)=>(a.extra-bias(a.p))-(b.extra-bias(b.p))).slice(0,8);
+    }).filter(x=>missingSpecific.some(q=>sameRequiredPark(x.p,q))||x.extra<=45&&Math.min(x.a,x.b)<=100).sort((a,b)=>Number(missingSpecific.some(q=>sameRequiredPark(b.p,q)))-Number(missingSpecific.some(q=>sameRequiredPark(a.p,q)))||Number(missingRequired.some(s=>parkInState(b.p,s)))-Number(missingRequired.some(s=>parkInState(a.p,s)))||compareParkPriority(a.p,b.p)||a.extra-b.extra).slice(0,16);
     const suggestions=[];
     for(const x of candidates){
      try{
