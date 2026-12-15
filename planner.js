@@ -659,12 +659,25 @@ function reviewedStop(place,kind){
   activities:kind==='attraction'?[place]:[],options:kind==='attraction'?[place]:[],notes:'',attractionOnly:kind==='attraction',kind};
 }
 function priorityDecisionPanel(anchors,basics,proceed,back){
- const panel=el('section',null,{class:'np-search'});panel.append(el('h3','Which destinations should anchor your trip?'),el('p','Requested: '+basics.days+' days. Choose one strategy. Other parks are added only after the priority destinations have been considered.'));
- const supported=p=>!roadInaccessiblePark(p)||/isle royale/i.test(p.name);
- const strategies=[{label:'Include all highest-priority destinations',parks:anchors} ,...anchors.map(p=>({label:'Prioritize '+p.name,parks:[p]})),{label:'Road-accessible destinations only',parks:anchors.filter(p=>!roadInaccessiblePark(p))}];
- const choices=[];for(const [i,s] of strategies.entries()){const radio=input('radio',String(i),{name:'priority-strategy'});radio.checked=i===0;const label=el('label',null,{class:'np-check'});label.append(radio,s.label);panel.append(label);choices.push(radio);}
- for(const p of anchors){const line=el('p',p.name+' · P'+parkPriority(p)+' — '+(roadInaccessiblePark(p)?'Separate transportation required. '+(/isle royale/i.test(p.name)?'Copper Harbor ferry day trip; reserve two mainland nights and confirm sailing.':'Automatic transport planning unavailable.'):'Road-accessible destination.'));panel.append(line);}
- const error=el('p','',{role:'alert',class:'np-warning'});panel.append(error,btn('Build proposal',()=>run(async()=>{error.textContent='';const strategy=strategies[choices.findIndex(x=>x.checked)];if(!strategy)return;const chosen=[...strategy.parks,...requiredParks(basics)];if(chosen.some(p=>!supported(p))){error.textContent='One required park needs unsupported transport. Choose another strategy or edit required destinations.';return;}try{await proceed(anchors.map(p=>({p,choice:chosen.some(q=>sameRequiredPark(p,q))?'prefer':'skip'})));}catch(e){error.textContent=e.message||'Unable to build proposal.';}}),true),btn('Back',back));return panel;
+ const panel=el('section',null,{class:'np-search'});panel.append(el('h3','Which destinations should anchor your trip?'),el('p','Requested: '+basics.days+' days. Select the parks you want to include, then choose your planning priority.'));
+ const required=requiredParks(basics),supported=p=>!roadInaccessiblePark(p)||/isle royale/i.test(p.name);
+ const isRequired=p=>required.some(q=>sameRequiredPark(p,q));
+ const parkChoices=anchors.map(p=>{const check=input('checkbox');check.checked=true;if(isRequired(p)){check.disabled=true;check.dataset.boundary='true';}const row=el('div',null,{class:'np-result'}),label=el('label',null,{class:'np-check'});label.append(check,el('strong',p.name+' · P'+parkPriority(p)+(isRequired(p)?' · Required':'')));row.append(label,el('p',roadInaccessiblePark(p)?(/isle royale/i.test(p.name)?'Copper Harbor ferry day trip; reserve two mainland nights and confirm sailing.':'Separate transportation required; automatic transport planning unavailable.'):'Road-accessible destination.'),link('Park details',placeDetailsUrl(p)));panel.append(row);return {p,check};});
+ panel.append(el('h4','Planning priority'));
+ const strategies=[{label:'Include all selected parks if possible',type:'all'},...anchors.map(p=>({label:'Prioritize '+p.name,type:'park',p})),{label:'Road-accessible destinations only',type:'road'}];
+ const choices=strategies.map((s,i)=>{const radio=input('radio',String(i),{name:'priority-strategy'});radio.checked=i===0;const label=el('label',null,{class:'np-check'});label.append(radio,s.label);panel.append(label);return radio;});
+ const update=()=>{const strategy=strategies[choices.findIndex(x=>x.checked)];if(strategy?.type==='park'){const item=parkChoices.find(x=>sameRequiredPark(x.p,strategy.p));if(item)item.check.checked=true;}if(strategy?.type==='road'){for(const x of parkChoices)if(roadInaccessiblePark(x.p)&&!isRequired(x.p))x.check.checked=false;}};
+ choices.forEach(x=>x.onchange=update);
+ parkChoices.forEach(x=>x.check.onchange=()=>{const strategy=strategies[choices.findIndex(r=>r.checked)];if((strategy?.type==='park'&&sameRequiredPark(strategy.p,x.p)&&!x.check.checked)||(strategy?.type==='road'&&roadInaccessiblePark(x.p)&&x.check.checked))choices[0].checked=true;});
+ const error=el('p','',{role:'alert',class:'np-warning'});
+ panel.append(el('p','Unchecked parks are excluded for this proposal. A priority park is considered first; other checked parks remain candidates if they fit.',{class:'np-muted'}),error,btn('Build proposal',()=>run(async()=>{
+ error.textContent='';const strategy=strategies[choices.findIndex(x=>x.checked)];const chosen=parkChoices.filter(x=>x.check.checked).map(x=>x.p);
+ if(!chosen.length){error.textContent='Select at least one park.';return;}
+ if(chosen.some(p=>!supported(p))){error.textContent='A selected park needs unsupported transport. Uncheck it or edit required destinations.';return;}
+ if(strategy.type==='road'&&chosen.some(roadInaccessiblePark)){error.textContent='A required park needs separate transportation. Choose another strategy.';return;}
+ const decisions=anchors.map(p=>({p,choice:!chosen.some(q=>sameRequiredPark(p,q))?'skip':strategy.type==='park'&&!sameRequiredPark(p,strategy.p)&&!isRequired(p)&&!roadInaccessiblePark(p)?'auto':'prefer'}));
+ try{await proceed(decisions);}catch(e){error.textContent=e.message||'Unable to build proposal.';}
+ }),true),btn('Back',back));return panel;
 }
 async function ferryAnchor(p){
  if(!/isle royale/i.test(p.name))return p;
