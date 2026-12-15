@@ -615,7 +615,7 @@ function reviewedStop(place,kind){
   campground:kind==='campground'?place:null,nights:kind==='campground'?1:0,
   activities:kind==='attraction'?[place]:[],options:kind==='attraction'?[place]:[],notes:'',attractionOnly:kind==='attraction',kind};
 }
-async function durationReplan(host){
+async function durationReplan(host,decisions=null){
  const original=model,basics=original.basics,oldStops=original.stops;
  const regions=requiredRegions(basics);
  if(!regions.length&&!requiredParks(basics).length){host.hidden=false;host.replaceChildren(el('h3','Rebuild itinerary'),el('p','Add required states or parks under Trip parameters before rebuilding the itinerary.'));return;}
@@ -624,12 +624,34 @@ async function durationReplan(host){
  const draft={...original,stops:JSON.parse(JSON.stringify(locked)),route:null,accommodationNotices:[]};
  const distance=basics.hours?basics.hours*45:basics.distance||250;
  const groups=await Promise.all(regions.map(async region=>({region,parks:await parksInState(region,null,true)})));
- const plan=planRegions(groups,basics,distance,basics.tripType,requiredParks(basics).filter(p=>!roadInaccessiblePark(p)));
+ const catalog=[...new Map(groups.flatMap(g=>g.parks).concat(requiredParks(basics)).map(p=>[p.id||p.name,p])).values()];
+ const required=requiredParks(basics),special=catalog.filter(p=>parkPriority(p)===1&&roadInaccessiblePark(p));
+ const optional=catalog.filter(p=>parkPriority(p)<=2&&!roadInaccessiblePark(p)&&!required.some(q=>sameRequiredPark(p,q))).sort((a,b)=>parkPriority(a)-parkPriority(b)||C.miles(basics.start.point,C.point(a))-C.miles(basics.start.point,C.point(b))).slice(0,12);
+ if(!decisions&&(special.length||optional.length>Math.max(2,Math.floor((basics.days-1)/2)))){
+  host.replaceChildren(el('h3','Choose your destination priorities'),el('p','Your '+basics.days+'-day trip has competing high-priority destinations. Choose the parks you most want to visit before we build the itinerary. Required states and parks remain in effect.'));
+  const choices=[];
+  for(const p of [...special,...optional]){
+   const row=el('div',null,{class:'np-result'}),title=el('strong',p.name+' · P'+parkPriority(p)),pick=select([['auto','Let planner decide'],['prefer','Prioritize this park'],['skip','Skip this trip']],'auto');
+   row.append(title,el('p',p.region||''));
+   if(special.includes(p)){
+    pick.replaceChildren(el('option','Consider as a separate excursion',{value:'prefer'}),el('option','Skip this trip',{value:'skip'}));pick.value='prefer';
+    row.append(el('p',/isle royale/i.test(p.name)?'Ferry access only. Requires a mainland RV campground and confirmed ferry schedule; may consume several trip days. Automated ferry itinerary is not yet supported.':'Separate non-road transportation is required; automatic itinerary support is unavailable.',{class:'np-warning'}));
+   }
+   row.append(pick,link('Park details',placeDetailsUrl(p)));host.append(row);choices.push({p,pick});
+  }
+  host.append(btn('Build proposal with these priorities',()=>run(()=>durationReplan(host,choices.map(x=>({p:x.p,choice:x.pick.value})))),true),btn('Cancel',()=>{host.hidden=true;}));host.scrollIntoView({block:'start'});return;
+ }
+ const selected=(decisions||[]).filter(x=>x.choice==='prefer'&&!roadInaccessiblePark(x.p)).map(x=>x.p);
+ const excursion=(decisions||[]).filter(x=>x.choice==='prefer'&&roadInaccessiblePark(x.p)).map(x=>x.p);
+ const skipped=(decisions||[]).filter(x=>x.choice==='skip').map(x=>x.p);
+ const filteredGroups=groups.map(g=>({...g,parks:g.parks.filter(p=>!skipped.some(q=>sameRequiredPark(p,q))||required.some(q=>sameRequiredPark(p,q)))}));
+ const preferred=[...new Map([...required.filter(p=>!roadInaccessiblePark(p)),...selected].map(p=>[p.id||p.name,p])).values()];
+ const plan=planRegions(filteredGroups,basics,distance,basics.tripType,preferred);
  try{
   model=draft;
   for(const p of plan.chosen){if(draft.stops.length>=basics.days-1)break;if(draft.stops.some(s=>sameRequiredPark(s.park,p)))continue;await addParkAsBaseOrStop(p);}
   for(const region of missingRegions(basics,draft.stops)){
-   const candidates=groups.find(g=>g.region.code===region.code)?.parks||[];
+   const candidates=filteredGroups.find(g=>g.region.code===region.code)?.parks||[];
    for(const p of [...candidates].sort((a,b)=>parkPriority(a)-parkPriority(b)||C.miles(basics.start.point,C.point(a))-C.miles(basics.start.point,C.point(b))).slice(0,8)){
     if(!missingRegions(basics,draft.stops).some(x=>x.code===region.code)||draft.stops.length>=basics.days-1)break;await addParkAsBaseOrStop(p);
    }
@@ -644,7 +666,8 @@ async function durationReplan(host){
  const days=C.buildTrip(draft).length,missing=missingDestinations(basics,draft.stops),issues=draft.route.legs.filter(l=>exceedsDriveLimits(l.distance,l.duration,basics)).length;
  const oldDays=C.buildTrip(original).length;
  host.replaceChildren(el('h3','Replace itinerary with revised plan'),el('p','Current itinerary: '+oldDays+' days → Requested: '+basics.days+' days → Proposed: '+days+' days. '+(days<basics.days?(basics.days-days)+' unallocated days. ':days>basics.days?(days-basics.days)+' days over target. ':'Duration target met. ')+issues+' driving issues.'));
- const problems=[...missing.map(p=>'Required destination missing: '+p.name),...draft.stops.map(s=>accommodationIssue(s,basics.vehicle)).filter(Boolean),...(days>basics.days?['Proposed duration exceeds target.']:[])];
+ const missedPreferred=selected.filter(p=>!draft.stops.some(s=>[s.park,...(s.groupedParks||[])].some(q=>sameRequiredPark(p,q))));
+ const problems=[...missing.map(p=>'Required destination missing: '+p.name),...missedPreferred.map(p=>'Selected priority park missing: '+p.name),...excursion.map(p=>p.name+': separate transportation plan not yet supported; choose Skip this trip or plan the excursion separately before approving this proposal.'),...draft.stops.map(s=>accommodationIssue(s,basics.vehicle)).filter(Boolean),...(days>basics.days?['Proposed duration exceeds target.']:[])];
  if(problems.length)host.append(el('p','Cannot replace itinerary: '+problems.join(' · '),{class:'np-warning'}));
  const apply=btn('Replace itinerary — '+days+' days',()=>run(async()=>{if(model!==original||!host.isConnected)throw Error('The itinerary changed. Recalculate again.');if(problems.length)throw Error(problems.join(' · '));if(days<basics.days&&!window.confirm('Apply with '+(basics.days-days)+' unallocated days?'))return;model=draft;model.durationReplan=false;model.routePending=false;model.legacyRoutingUnchanged=false;geometry=draft.route.geometry;dirty=true;planningBaseline=planningSnapshot(model);await render();say('Itinerary replaced: '+oldDays+' → '+days+' days. Review the updated stops and click Save.');}),true);
  apply.disabled=problems.length>0;
@@ -654,7 +677,7 @@ async function durationReplan(host){
  if(missing.length)host.append(el('p','Required destinations not met: '+missing.map(p=>p.name).join(', '),{class:'np-warning'}));
  if(regions.some(r=>r.code==='MI'))host.append(el('p','Isle Royale is a ferry excursion requiring a mainland base and confirmed seasonal sailing; not automatically included. Presque Isle Park is a municipal attraction, not a state park; catalog coverage may be incomplete.'));
  if(draft.accommodationNotices.length)host.append(el('p',draft.accommodationNotices.join(' ')));
- host.append(btn('Cancel — keep existing itinerary',()=>{host.hidden=true;}));host.scrollIntoView({block:'start'});
+ host.append(btn('Revise destination priorities',()=>run(()=>durationReplan(host))),btn('Cancel — keep existing itinerary',()=>{host.hidden=true;}));host.scrollIntoView({block:'start'});
 }
 async function reviewTrip(host){
  if(model.stops.some(s=>s.draft))throw Error('Finish or remove the empty stop rows before recalculating.');
