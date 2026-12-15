@@ -752,6 +752,13 @@ async function reviewTrip(host){
    try{
     const regional=regions.length?await query(db().from('npt_parks').select('id,name,region,latitude,longitude,designation,official_url,metadata').in('region',regions).in('designation',['national_park','state_park']).not('latitude','is',null).not('longitude','is',null).limit(1000)):[];
     const parks=[...missingSpecific,...regional.filter(p=>!missingSpecific.some(q=>sameRequiredPark(p,q)))];
+    const highPriority=parks.filter(p=>parkPriority(p)<=2&&!stops.some(s=>[s.park,...(s.groupedParks||[])].some(q=>sameRequiredPark(p,q)))).sort((a,b)=>parkPriority(a)-parkPriority(b)||C.miles(basics.start.point,C.point(a))-C.miles(basics.start.point,C.point(b)));
+    for(const p of highPriority){
+     groups.push({kind:'priorityReview',title:p.name+' · P'+parkPriority(p),summary:roadInaccessiblePark(p)?'Separate transportation required. '+(/isle royale/i.test(p.name)?'Consider a mainland RV campground near Copper Harbor or Houghton and a ferry excursion. Ferry planning is not yet automated.':'Non-road access requires a separate plan.'):'High-priority destination. May require changing the existing route or replacing lower-priority stops.',result:{choices:[]},park:p});
+    }
+    if(regions.includes('MI')&&!existing.has('presque isle park')){
+     groups.push({kind:'priorityReview',title:'Presque Isle Park · Marquette, Michigan',summary:'Municipal sightseeing attraction requested by the user, not a state park. Consider with a Marquette-area campground and Upper Peninsula route. Catalog and visit details require verification.',result:{choices:[]},manualAttraction:true});
+    }
     const bias=p=>(missingSpecific.some(q=>sameRequiredPark(p,q))?10000:0)+(missingRequired.some(s=>parkInState(p,s))?1000:0)+parkPriorityBonus(p);
     const candidates=parks.filter(p=>(missingSpecific.some(q=>sameRequiredPark(p,q))||!existing.has(p.name.toLowerCase()))&&!/isle royale|dry tortugas|channel islands|mackinac (island|state park)/i.test(p.name)&&(!p.metadata?.coverage_status||p.metadata.coverage_status!=='inventory_record_needs_agency_validation'||/\bstate park\b/i.test(p.name))).map(p=>{
      const point=C.point(p);let best=null;
@@ -771,7 +778,7 @@ async function reviewTrip(host){
       if(suggestions.length>=4)break;
      }catch{}
     }
-    for(const x of suggestions)groups.push({kind:'destination',index:x.index,title:x.p.name,summary:x.s.nights+' night(s) · '+x.s.campground.name+' · '+x.s.activities.map(a=>a.name).join(', '),stop:x.s,result:{choices:[]}});
+    for(const x of suggestions)groups.push({kind:'destination',index:x.index,title:x.p.name,summary:(parkPriority(x.p)<6?'P'+parkPriority(x.p):'Unassessed')+' · '+x.s.nights+' night(s) · '+x.s.campground.name+' · '+x.s.activities.map(a=>a.name).join(', '),stop:x.s,result:{choices:[]}});
    }catch{}
   }
  }
@@ -779,7 +786,7 @@ async function reviewTrip(host){
  host.replaceChildren(el('h3','Review changes to incorporate'),el('p',
   'Checked '+reviewedRoute.legs.length+' driving legs, including the final drive, and '+stops.length+' stops. Select any options you want to apply.'));
  const budget=el('div',null,{class:'np-review-budget'});host.append(budget);
- const categories=[['Accommodation required',['stay']],['Driving issues',['campground']],['Campground stays',['duration']],['Additional destinations',['destination']],['Attractions & activities',['activity','sightStop']]];
+ const categories=[['Accommodation required',['stay']],['Driving issues',['campground']],['Campground stays',['duration']],['High-priority destinations & trade-offs',['priorityReview']],['Nearby additions',['destination']],['Attractions & activities',['activity','sightStop']]];
  const panels=new Map();
  for(const [label,kinds] of categories){const panel=el('details',null,{class:'np-review-category'});panel.open=label!=='Attractions & activities';panel.append(el('summary',label));host.append(panel);for(const kind of kinds)panels.set(kind,panel);}
  const previewDays=()=>{let days=1+stops.reduce((n,s)=>n+s.nights,0);for(const g of groups){if(g.kind==='duration'&&g.shorten?.checked){const s=stops[g.index],added=groups.filter(a=>a.kind==='activity'&&a.index===g.index).flatMap(a=>(a.inputs||[]).filter(i=>i.radio.checked).map(i=>i.c));days-=s.nights-Math.min(s.nights,recommendedStay({...s,activities:[...s.activities,...added]},basics.pace));}if(g.kind==='campground'&&g.inputs?.some(i=>i.radio.checked))days++;if(g.kind==='destination'&&g.include?.checked)days+=g.stop.nights;if(g.kind==='stay'&&g.remove?.checked)days-=stops[g.index].nights;}return days;};
@@ -803,7 +810,11 @@ async function reviewTrip(host){
    pendingLabel.append(pending,' Leave unresolved');ignoreLabel.append(ignore,' Ignore — accept this driving leg as an exception');
    section.append(pendingLabel,ignoreLabel);
   }
-  if(group.kind==='destination'){
+  if(group.kind==='priorityReview'){
+   if(group.park&&!roadInaccessiblePark(group.park))section.append(btn('Prioritize in full trip rebuild',()=>run(async()=>{model.basics.requiredParks=[...requiredParks(model.basics).filter(p=>!sameRequiredPark(p,group.park)),group.park];dirty=true;await durationReplan(host);})),link('Park details',placeDetailsUrl(group.park)));
+   else if(group.park)section.append(btn('Review special-access options',()=>run(()=>durationReplan(host))),link('Park details',placeDetailsUrl(group.park)));
+   else section.append(el('p','Use Add stop → Attraction if available in the catalog; do not treat this as a verified campground.'));
+  }else if(group.kind==='destination'){
    const include=input('checkbox');include.checked=false;group.include=include;const label=el('label',null,{class:'np-check'});label.append(include,' Add this park and campground stay');section.append(label);
   }else if(group.kind==='duration'){
    const shorten=input('checkbox');shorten.checked=false;
