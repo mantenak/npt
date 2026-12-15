@@ -645,6 +645,24 @@ function reviewedStop(place,kind){
   campground:kind==='campground'?place:null,nights:kind==='campground'?1:0,
   activities:kind==='attraction'?[place]:[],options:kind==='attraction'?[place]:[],notes:'',attractionOnly:kind==='attraction',kind};
 }
+function statePriorityAnchors(groups,required=[]){
+ const anchors=[];
+ for(const g of groups){
+  const parks=g.parks.filter(p=>p.latitude!=null&&p.longitude!=null);
+  const national=parks.filter(p=>parkPriority(p)===1);
+  const fallback=[...parks].filter(p=>parkPriority(p)<=5).sort(compareParkPriority)[0];
+  for(const p of national.length?national:fallback?[fallback]:[])if(!anchors.some(q=>sameRequiredPark(p,q)))anchors.push(p);
+ }
+ for(const p of required)if(!anchors.some(q=>sameRequiredPark(p,q)))anchors.push(p);
+ return anchors;
+}
+function estimateAnchorDays(basics,parks,distance){
+ if(parks.some(roadInaccessiblePark))return null;
+ const remaining=[...parks],ordered=[];let current=basics.start.point;
+ while(remaining.length){remaining.sort((a,b)=>C.miles(current,C.point(a))-C.miles(current,C.point(b)));const p=remaining.shift();ordered.push(p);current=C.point(p);}
+ const pts=[basics.start.point,...ordered.map(C.point),basics.end.point];
+ return 1+parks.length+pts.slice(1).reduce((n,p,i)=>n+Math.max(0,Math.ceil(C.miles(pts[i],p)*1.5/Math.max(25,distance))-1),0);
+}
 async function durationReplan(host,decisions=null){
  const original=model,basics=original.basics,oldStops=original.stops;
  const regions=requiredRegions(basics);
@@ -655,13 +673,13 @@ async function durationReplan(host,decisions=null){
  const distance=basics.hours?basics.hours*45:basics.distance||250;
  const groups=await Promise.all(regions.map(async region=>({region,parks:await parksInState(region,null,true)})));
  const catalog=[...new Map(groups.flatMap(g=>g.parks).concat(requiredParks(basics)).map(p=>[p.id||p.name,p])).values()];
- const required=requiredParks(basics),special=catalog.filter(p=>parkPriority(p)===1&&roadInaccessiblePark(p));
+ const required=requiredParks(basics),anchors=statePriorityAnchors(groups,required),special=anchors.filter(roadInaccessiblePark),anchorDays=estimateAnchorDays(basics,anchors,distance),anchorConflict=anchorDays===null||anchorDays>basics.days;
  const optional=catalog.filter(p=>parkPriority(p)<=3&&!roadInaccessiblePark(p)&&!required.some(q=>sameRequiredPark(p,q))).sort((a,b)=>compareParkPriority(a,b)||C.miles(basics.start.point,C.point(a))-C.miles(basics.start.point,C.point(b))).slice(0,12);
- if(!decisions&&(special.length||optional.length>Math.max(2,Math.floor((basics.days-1)/2)))){
-  host.replaceChildren(el('h3','Choose your destination priorities'),el('p','Your '+basics.days+'-day trip has competing high-priority destinations. Choose the parks you most want to visit before we build the itinerary. Required states and parks remain in effect.'));
+ if(!decisions&&anchorConflict){
+  host.replaceChildren(el('h3','Choose your highest-priority destinations'),el('p','Requested: '+basics.days+' days. '+(anchorDays===null?'At least one top-priority destination requires separate transportation; combined feasibility cannot yet be verified.':'The estimated minimum for all priority anchors is '+anchorDays+' days before detailed campground and activity checks.')+' Choose which destinations to prioritize. Required states and explicitly required parks remain in effect.'));
   const choices=[];
-  for(const p of [...special,...optional]){
-   const row=el('div',null,{class:'np-result'}),title=el('strong',p.name+' · P'+parkPriority(p)),pick=select([['auto','Let planner decide'],['prefer','Prioritize this park'],['skip','Skip this trip']],'auto');
+  for(const p of anchors){
+   const row=el('div',null,{class:'np-result'}),title=el('strong',p.name+' · P'+parkPriority(p)),pick=select([['auto','Let planner decide'],['prefer','Prioritize this park'],['skip','Skip this trip']],required.some(q=>sameRequiredPark(p,q))?'prefer':'auto');
    row.append(title,el('p',p.region||''));
    if(special.includes(p)){
     pick.replaceChildren(el('option','Consider as a separate excursion',{value:'prefer'}),el('option','Skip this trip',{value:'skip'}));pick.value='prefer';
@@ -671,7 +689,7 @@ async function durationReplan(host,decisions=null){
   }
   host.append(btn('Build proposal with these priorities',()=>run(()=>durationReplan(host,choices.map(x=>({p:x.p,choice:x.pick.value})))),true),btn('Cancel',()=>{host.hidden=true;}));host.scrollIntoView({block:'start'});return;
  }
- const selected=(decisions||[]).filter(x=>x.choice==='prefer'&&!roadInaccessiblePark(x.p)).map(x=>x.p);
+ const selected=decisions===null&&!anchorConflict?anchors.filter(p=>!roadInaccessiblePark(p)): (decisions||[]).filter(x=>x.choice==='prefer'&&!roadInaccessiblePark(x.p)).map(x=>x.p);
  const excursion=(decisions||[]).filter(x=>x.choice==='prefer'&&roadInaccessiblePark(x.p)).map(x=>x.p);
  const skipped=(decisions||[]).filter(x=>x.choice==='skip').map(x=>x.p);
  const filteredGroups=groups.map(g=>({...g,parks:g.parks.filter(p=>!skipped.some(q=>sameRequiredPark(p,q))||required.some(q=>sameRequiredPark(p,q)))}));
