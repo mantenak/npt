@@ -348,7 +348,7 @@ async function addParkAsBaseOrStop(park){
    return base;
   }
  }
- const s=await createStop(park);if(accommodationIssue(s,model.basics.vehicle)){(model.accommodationNotices??=[]).push(park.name+': '+accommodationIssue(s,model.basics.vehicle));return null;}model.stops.push(s);return s;
+ const s=await createStop(park);const issue=accommodationIssue(s,model.basics.vehicle);if(issue){(model.accommodationNotices??=[]).push(park.name+': '+issue);if(!s.campground&&(parkPriority(park)<=2||requiredParks(model.basics).some(p=>sameRequiredPark(p,park)))){s.notes=[s.notes,'Unresolved overnight accommodation — find a suitable campground before booking.'].filter(Boolean).join(' ');model.stops.push(s);return s;}return null;}model.stops.push(s);return s;
 }
 function allocateActivityStays(stops,basics){
  const overnight=stops.filter(s=>!s.attractionOnly),dest=overnight.filter(s=>!s.transit);
@@ -490,16 +490,17 @@ async function createStop(park){
  const valid=c=>C.fit(c,model.basics.vehicle).ok&&unused(c)&&!/\b(cabins? only|inn cabins|group camp only)\b/i.test(c.name||'');
  const inside=camps.filter(c=>park.id&&c.park_id===park.id&&valid(c)&&c.metadata?.park_relationship!=='outside');
  const outside=camps.filter(c=>valid(c)&&!inside.includes(c));
- let fits=[...inside,...await mappedRoadDistances(outside,center,30)];
+ let fits=[...inside,...await mappedRoadDistances(outside,center,30)];let discovered=[];
  if(!fits.length){
   try{
    const mapped=await mappedCampgrounds(C.point(park),40);
-   const roadNearby=await mappedRoadDistances(mapped,C.point(park),30);
+   discovered=mapped.filter(valid).map(c=>({...c,distance_miles:C.miles(center,C.point(c))}));
+   const roadNearby=await mappedRoadDistances(discovered,C.point(park),30);
    fits=roadNearby.filter(valid);
   }catch{}
  }
  let provisionalCamp=false;
- if(!fits.length){fits=outside.filter(c=>c.road_miles==null&&Number.isFinite(c.distance_miles)&&c.distance_miles<=20);provisionalCamp=!!fits.length;}
+ if(!fits.length){fits=[...outside,...discovered].filter(c=>c.road_miles==null&&Number.isFinite(c.distance_miles)&&c.distance_miles<=20);provisionalCamp=!!fits.length;}
  fits.sort((a,b)=>Number(!inside.includes(a))-Number(!inside.includes(b))||Number(C.fit(a,model.basics.vehicle).unknown)-Number(C.fit(b,model.basics.vehicle).unknown)||(a.road_miles??a.distance_miles??Infinity)-(b.road_miles??b.distance_miles??Infinity));
  if(park.ferryPark){const activity={name:'Isle Royale ferry day trip (schedule and tickets unconfirmed)',duration_minutes:660,official_url:'https://www.nps.gov/isro/planyourvisit/isle-royale-queen-iv.htm',must_see:true};return {park,groupedParks:[park.ferryPark],ferryPark:park.ferryPark,nights:2,campground:fits[0]||null,activities:[activity],options:[activity],notes:(provisionalCamp?'Mainland campground candidate; 30-road-mile limit not verified. ':'Mainland campground near mapped ferry gateway. ' )+'Confirm terminal location, ferry sailing, tickets and campsite fit before booking.',roadDistancePending:provisionalCamp};}
  const interests=model.basics.interests||[];const match=a=>interests.some(x=>new RegExp(x.pattern,'i').test([a.name,a.attraction_type,a.description].filter(Boolean).join(' ')));const activities=park.id?(await parkSights(park,C.point(park))).sort((a,b)=>Number(sightPriority(a)>2)-Number(sightPriority(b)>2)||Number(match(b))-Number(match(a))||sightPriority(a)-sightPriority(b)).slice(0,10):[];
