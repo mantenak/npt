@@ -73,8 +73,14 @@ function mapCampgroundRows(features,point,radius){
 }
 async function mappedCampgrounds(point,radius){
  const center=point.map(n=>Number(n.toFixed(2))),key=point.join(',')+':'+radius;if(campgroundCache.has(key))return campgroundCache.get(key);
- const data=await json('https://photon.komoot.io/reverse?lat='+center[0]+'&lon='+center[1]+'&radius='+(radius*1.609344+1.6)+'&limit=100&osm_tag=tourism:camp_site&osm_tag=tourism:caravan_site');
- const rows=mapCampgroundRows(data.features,point,radius);campgroundCache.set(key,rows);return rows;
+ let rows=[];try{const data=await json('https://photon.komoot.io/reverse?lat='+center[0]+'&lon='+center[1]+'&radius='+(radius*1.609344+1.6)+'&limit=100&osm_tag=tourism:camp_site&osm_tag=tourism:caravan_site');rows=mapCampgroundRows(data.features,point,radius);}catch{}
+ if(!rows.length){
+  const q='[out:json][timeout:15];nwr["tourism"~"^(camp_site|caravan_site)$"]["name"](around:'+Math.round(radius*1609.344)+','+point.join(',')+');out center 150;';
+  for(const endpoint of ['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter']){
+   try{const data=await json(endpoint+'?data='+encodeURIComponent(q));const features=(data.elements||[]).map(e=>({properties:{name:e.tags?.name,osm_key:'tourism',osm_value:e.tags?.tourism,osm_type:({node:'N',way:'W',relation:'R'})[e.type],osm_id:e.id,extra:e.tags||{},city:e.tags?.['addr:city'],state:e.tags?.['addr:state']},geometry:{coordinates:[e.lon??e.center?.lon,e.lat??e.center?.lat]}}));rows=mapCampgroundRows(features,point,radius);if(rows.length)break;}catch{}
+  }
+ }
+ if(rows.length)campgroundCache.set(key,rows);return rows;
 }
 async function searchMappedCampgrounds(term,point,radius){
  const data=await json('https://photon.komoot.io/api/?q='+encodeURIComponent(term)+'&lat='+point[0].toFixed(3)+'&lon='+point[1].toFixed(3)+'&limit=60&osm_tag=tourism:camp_site&osm_tag=tourism:caravan_site');return mapCampgroundRows(data.features,point,radius);
@@ -333,6 +339,7 @@ function activitySchedule(stop,limit=Infinity,pace='Balanced'){
  return {nights:Math.max(1,days.length),days:days.length?days:[[]],activities};
 }
 async function addParkAsBaseOrStop(park){
+ const existing=model.stops.find(s=>[s.park,...(s.groupedParks||[])].some(p=>sameRequiredPark(p,park)));if(existing)return existing;
  if(roadInaccessiblePark(park)){(model.accommodationNotices??=[]).push(park.name+': not accessible by private road vehicle.');return null;}
  const center=C.point(park);
  const nearby=model.stops.filter(s=>!park.ferryPark&&!s.ferryPark&&s.campground&&!s.transit&&!s.attractionOnly&&!s.selectedCamp&&C.miles(stopPoint(s),center)<=30);
@@ -418,7 +425,7 @@ function showForm(){
  model.stops=sequenceStops(model.stops,basics.start.point,basics.end.point,anchorParkId);
  // Recover missing required states before allocating optional destinations.
  for(const region of missingRegions(basics,model.stops)){
-  const ranked=regionCandidates.filter(p=>parkInState(p,region)&&!roadInaccessiblePark(p)).sort((a,b)=>(Number(b.designation==='national_park')-Number(a.designation==='national_park'))||compareParkPriority(a,b)||C.miles(basics.start.point,C.point(a))-C.miles(basics.start.point,C.point(b)));
+  const ranked=regionCandidates.filter(p=>parkInState(p,region)&&!roadInaccessiblePark(p)&&!model.stops.some(s=>[s.park,...(s.groupedParks||[])].some(q=>sameRequiredPark(p,q)))).sort((a,b)=>(Number(b.designation==='national_park')-Number(a.designation==='national_park'))||compareParkPriority(a,b)||C.miles(basics.start.point,C.point(a))-C.miles(basics.start.point,C.point(b)));
   for(const p of ranked.slice(0,8)){if(!missingRegions(basics,model.stops).some(x=>x.code===region.code)||model.stops.length>=basics.days-1)break;await addParkAsBaseOrStop(p);}
  }
  model.stops=sequenceStops(model.stops,basics.start.point,basics.end.point);
@@ -493,7 +500,7 @@ async function createStop(park){
  let fits=[...inside,...await mappedRoadDistances(outside,center,30)];let discovered=[];
  if(!fits.length){
   try{
-   const mapped=await mappedCampgrounds(C.point(park),40);
+   let mapped=await mappedCampgrounds(C.point(park),40);if(!mapped.length){const terms=[park.name+' campground','RV park'];for(const term of terms){try{mapped.push(...await searchMappedCampgrounds(term,center,30));}catch{}}}
    discovered=mapped.filter(valid).map(c=>({...c,distance_miles:C.miles(center,C.point(c))}));
    const roadNearby=await mappedRoadDistances(discovered,C.point(park),30);
    fits=roadNearby.filter(valid);
@@ -761,7 +768,7 @@ async function durationReplan(host,decisions=null){
   model=draft;
   for(const p of plan.chosen){if(draft.stops.length>=basics.days-1)break;if(draft.stops.some(s=>sameRequiredPark(s.park,p)))continue;await addParkAsBaseOrStop(p);}
   for(const region of missingRegions(basics,draft.stops)){
-   const candidates=filteredGroups.find(g=>g.region.code===region.code)?.parks||[];
+   const candidates=(filteredGroups.find(g=>g.region.code===region.code)?.parks||[]).filter(p=>!draft.stops.some(s=>[s.park,...(s.groupedParks||[])].some(q=>sameRequiredPark(p,q))));
    for(const p of [...candidates].sort((a,b)=>compareParkPriority(a,b)||C.miles(basics.start.point,C.point(a))-C.miles(basics.start.point,C.point(b))).slice(0,8)){
     if(!missingRegions(basics,draft.stops).some(x=>x.code===region.code)||draft.stops.length>=basics.days-1)break;await addParkAsBaseOrStop(p);
    }
