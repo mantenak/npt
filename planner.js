@@ -435,12 +435,17 @@ function showForm(){
   model.stops=sequenceStops(model.stops,basics.start.point,basics.end.point);
  }
  say('Finding overnight breaks and must-see stops along your route…');
- let proposalNotice=[...notices,...(model.accommodationNotices||[])].join(' ');
+ let proposalNotice='';
  try{await completeInitialProposal();}catch{proposalNotice=[proposalNotice,'Some route suggestions could not be verified. Review highlighted driving legs or use Recalculate trip.'].filter(Boolean).join(' ');}
  const spare=allocateActivityStays(model.stops,basics);
  if(spare>0)proposalNotice=[proposalNotice,spare+' requested day(s) remain unallocated. Add more attractions or destinations, or extend a stay if desired.'].filter(Boolean).join(' ');
  dirty=true;await render();
- if(proposalNotice)say(proposalNotice);
+ const gaps=missingDestinations(basics,model.stops),details=[...new Set([...notices,...(model.accommodationNotices||[])])];
+ const actual=1+model.stops.reduce((n,s)=>n+s.nights,0);
+ const pending=model.stops.filter(s=>s.roadDistancePending).length;
+ const summary=[actual!==basics.days?'Incomplete proposal: '+actual+' of '+basics.days+' requested days.':'',gaps.length?'Missing required destinations: '+gaps.map(p=>p.name).join(', ')+'.':'',pending?pending+' campground distance(s) need verification.':''].filter(Boolean).join(' ');
+ if(summary)say(summary);else if(proposalNotice)say(proposalNotice);
+ if(details.length){const disclosure=el('details',null,{class:'np-review-category'});disclosure.append(el('summary','Planning details ('+details.length+')'));const list=el('ul');for(const note of details)list.append(el('li',note));disclosure.append(list);body.prepend(disclosure);}
  };await buildInitial();
  });};
 }
@@ -470,7 +475,9 @@ async function mappedRoadDistances(camps,point,maxMiles=30){
  for(let offset=0;offset<camps.length;offset+=40){
   const batch=camps.slice(offset,offset+40),pts=[point,...batch.map(C.point)];
   try{
-   const data=await json('https://routing.openstreetmap.de/routed-car/table/v1/driving/'+pts.map(p=>p[1]+','+p[0]).join(';')+'?sources=0&annotations=distance');
+   const coords=pts.map(p=>p[1]+','+p[0]).join(';'),suffix='/table/v1/driving/'+coords+'?sources=0&annotations=distance';
+   let data;try{data=await json('https://routing.openstreetmap.de/routed-car'+suffix);if(data.code!=='Ok'||!data.distances?.[0])throw Error('No distance matrix');}catch{data=await json('https://router.project-osrm.org'+suffix);}
+   if(data.code!=='Ok'||!data.distances?.[0])throw Error('No distance matrix');
    batch.forEach((c,i)=>{const meters=data.distances?.[0]?.[i+1];c.road_miles=meters==null?null:meters/1609.344;});
   }catch{batch.forEach(c=>c.road_miles=null);}
  }
@@ -480,7 +487,7 @@ async function createStop(park){
  if(roadInaccessiblePark(park))return {park,nights:1,campground:null,activities:[],options:[],notes:'Road-inaccessible destination; choose an alternative.'};
  const center=C.point(park),used=model.stops.map(s=>s.campground).filter(Boolean),unused=c=>!used.some(x=>(x.id&&c.id&&x.id===c.id)||(x.name.toLowerCase()===c.name.toLowerCase()&&C.miles(C.point(x),C.point(c))<.5));
  const camps=await campsNear(center,30);
- const valid=c=>C.fit(c,model.basics.vehicle).ok&&unused(c);
+ const valid=c=>C.fit(c,model.basics.vehicle).ok&&unused(c)&&!/\b(cabins? only|inn cabins|group camp only)\b/i.test(c.name||'');
  const inside=camps.filter(c=>park.id&&c.park_id===park.id&&valid(c)&&c.metadata?.park_relationship!=='outside');
  const outside=camps.filter(c=>valid(c)&&!inside.includes(c));
  let fits=[...inside,...await mappedRoadDistances(outside,center,30)];
@@ -491,11 +498,13 @@ async function createStop(park){
    fits=roadNearby.filter(valid);
   }catch{}
  }
+ let provisionalCamp=false;
+ if(!fits.length){fits=outside.filter(c=>c.road_miles==null&&Number.isFinite(c.distance_miles)&&c.distance_miles<=20);provisionalCamp=!!fits.length;}
  fits.sort((a,b)=>Number(!inside.includes(a))-Number(!inside.includes(b))||Number(C.fit(a,model.basics.vehicle).unknown)-Number(C.fit(b,model.basics.vehicle).unknown)||(a.road_miles??a.distance_miles??Infinity)-(b.road_miles??b.distance_miles??Infinity));
- if(park.ferryPark){const activity={name:'Isle Royale ferry day trip (schedule and tickets unconfirmed)',duration_minutes:660,official_url:'https://www.nps.gov/isro/planyourvisit/isle-royale-queen-iv.htm',must_see:true};return {park,groupedParks:[park.ferryPark],ferryPark:park.ferryPark,nights:2,campground:fits[0]||null,activities:[activity],options:[activity],notes:'Mainland campground within 30 verified road miles of mapped ferry gateway. Confirm terminal location, ferry sailing, tickets and campsite fit before booking.'};}
+ if(park.ferryPark){const activity={name:'Isle Royale ferry day trip (schedule and tickets unconfirmed)',duration_minutes:660,official_url:'https://www.nps.gov/isro/planyourvisit/isle-royale-queen-iv.htm',must_see:true};return {park,groupedParks:[park.ferryPark],ferryPark:park.ferryPark,nights:2,campground:fits[0]||null,activities:[activity],options:[activity],notes:(provisionalCamp?'Mainland campground candidate; 30-road-mile limit not verified. ':'Mainland campground near mapped ferry gateway. ' )+'Confirm terminal location, ferry sailing, tickets and campsite fit before booking.',roadDistancePending:provisionalCamp};}
  const interests=model.basics.interests||[];const match=a=>interests.some(x=>new RegExp(x.pattern,'i').test([a.name,a.attraction_type,a.description].filter(Boolean).join(' ')));const activities=park.id?(await parkSights(park,C.point(park))).sort((a,b)=>Number(sightPriority(a)>2)-Number(sightPriority(b)>2)||Number(match(b))-Number(match(a))||sightPriority(a)-sightPriority(b)).slice(0,10):[];
  if(!activities.length&&park.id)(model.accommodationNotices??=[]).push(park.name+': no verified individual activities in catalog yet; stay length requires review.');
- return {park,nights:1,campground:fits[0]||null,activities:activities.slice(0,5),options:activities,notes:park.metadata?.coverage_status==='inventory_record_needs_agency_validation'?'Park inventory record: confirm official access and details before booking.':''};
+ return {park,nights:1,campground:fits[0]||null,activities:activities.slice(0,5),options:activities,roadDistancePending:provisionalCamp,notes:(provisionalCamp?'Campground candidate: 30-road-mile limit not verified. ':'')+(park.metadata?.coverage_status==='inventory_record_needs_agency_validation'?'Park inventory record: confirm official access and details before booking.':'')};
 }
 function roadInaccessiblePark(p){
  return /isle royale|dry tortugas|channel islands|mackinac (island|state park)/i.test(p?.name||'')||p?.metadata?.road_access===false||p?.metadata?.vehicle_access===false;
@@ -1252,7 +1261,8 @@ function drawMap(info){if(!map)return;const L=window.L;layer.clearLayers();const
 }
 async function calculateRoute(basics,stops){
  const pts=[basics.start.point,...stops.map(stopPoint),basics.end.point];
- const data=await json('https://routing.openstreetmap.de/routed-car/route/v1/driving/'+pts.map(p=>`${p[1]},${p[0]}`).join(';')+'?overview=simplified&geometries=geojson&steps=true');if(data.code!=='Ok'||!data.routes?.[0]||data.routes[0].legs.length!==pts.length-1)throw Error('No road route found. Try replacing a stop or campground.');
+ const suffix='/route/v1/driving/'+pts.map(p=>p[1]+','+p[0]).join(';')+'?overview=simplified&geometries=geojson&steps=true';
+ let data;try{data=await json('https://routing.openstreetmap.de/routed-car'+suffix);if(data.code!=='Ok'||!data.routes?.[0])throw Error('No road route');}catch{data=await json('https://router.project-osrm.org'+suffix);}if(data.code!=='Ok'||!data.routes?.[0]||data.routes[0].legs.length!==pts.length-1)throw Error('No road route found. Try replacing a stop or campground.');
  const r=data.routes[0];
  return {legGeometry:r.legs.map(l=>l.steps.flatMap(s=>s.geometry.coordinates.map(p=>[p[1],p[0]]))),legs:r.legs.map(l=>({distance:l.distance,duration:l.duration})),geometry:r.geometry.coordinates.map(p=>[p[1],p[0]]),calculatedAt:new Date().toISOString()};
 }
@@ -1379,7 +1389,7 @@ function draftSaveIssues(m,stops){
  if(days!==m.basics.days)issues.push('Requested '+m.basics.days+' days; planned '+days+' days');
  if(m.durationReplan)issues.push('Revised duration needs review');
  if(m.routePending||!m.route)issues.push('Driving route needs review');
- for(const s of stops){const issue=accommodationIssue(s,m.basics.vehicle);if(issue)issues.push((s.park?.name||'Stop')+': '+issue);}
+ for(const s of stops){if(s.roadDistancePending)issues.push(s.park.name+': campground road distance needs verification');const issue=accommodationIssue(s,m.basics.vehicle);if(issue)issues.push((s.park?.name||'Stop')+': '+issue);}
  for(const p of missingDestinations(m.basics,stops))issues.push('Required destination missing: '+p.name);
  const legs=m.route?.legs||[];const unresolved=legs.filter((l,i)=>exceedsDriveLimits(l.distance,l.duration,m.basics)&&!(m.ignoredDriveLegs||[]).includes(driveExceptionKey(m.basics,stops,i))).length;
  if(unresolved)issues.push(unresolved+' driving leg(s) exceed preferences');
