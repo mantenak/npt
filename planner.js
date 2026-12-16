@@ -42,7 +42,7 @@ function safeURL(url){try{const u=new URL(url);return u.protocol==='https:'?u.hr
 function link(text,url){const u=safeURL(url);return u?el('a',text,{href:u,target:'_blank',rel:'noopener noreferrer'}):el('span','Official link unavailable');}
 function mapPlaceUrl(place){const lat=Number(place?.latitude),lon=Number(place?.longitude),coords=Number.isFinite(lat)&&Number.isFinite(lon)?`${lat.toFixed(6)},${lon.toFixed(6)}`:'';const query=[place?.name,place?.region||place?.location||place?.park,coords].filter(Boolean).join(' ');return 'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(query);}
 function placeDetailsUrl(place){const url=place?.official_url||place?.reservation_url;return url&&!/openstreetmap\.org/i.test(url)?url:mapPlaceUrl(place);}
-function say(text){if(status){status.textContent=text;status.hidden=!text;}}
+function say(text){if(status){status.textContent=text;status.hidden=!text;}if(busy&&text){for(const node of root?.querySelectorAll('[data-np-progress]:not([hidden]) [data-np-progress-text]')||[])node.textContent=text;}}
 async function query(q){const {data,error}=await q;if(error)throw Error(error.message);return data||[];}
 function lock(value){busy=value;root?.querySelectorAll('button,input,select,textarea').forEach(b=>b.disabled=value||b.dataset.boundary==='true');}
 async function run(fn){if(busy)return;lock(true);try{await ensurePlannerCore();await fn();}catch(e){say(e.message||'Something went wrong. Please try again.');status?.scrollIntoView({block:'center',behavior:'smooth'});}finally{lock(false);}}
@@ -387,7 +387,7 @@ function showForm(){
  tripType.onchange=()=>{parkType.value=tripType.value==='national'?'national':'both';kind.value=tripType.value==='state'?'statepark':tripType.value==='region'?'state':'national';kind.onchange();};
  nav.append(back,next,submit);form.append(progress,heading,...pages,status,nav);body.append(form);form.addEventListener('keydown',e=>{if(e.key==='Enter'&&step!==5&&e.target.tagName==='INPUT')e.preventDefault();});go(0);
  form.noValidate=true;form.onsubmit=e=>{e.preventDefault();if(step!==5)return;const invalid=[...form.querySelectorAll('input,select')].find(x=>!x.validity.valid);if(invalid){say((invalid.closest('label')?.querySelector('span')?.textContent||'Field')+': '+invalid.validationMessage);invalid.scrollIntoView({block:'center'});invalid.focus();return;}run(async()=>{if(!start.get()||!same.checked&&!end.get())throw Error('Find and select your starting and ending locations.');if(distance.value===''&&!hours.value)throw Error('Enter a preferred distance or a maximum driving-hours limit.');if(destination.hasText()&&!destination.get())throw Error('Select a destination suggestion, or clear the field for an automatic route.');say('Finding parks and nearby campgrounds…');const basics={name:'',days:Number(days.value),date:date.value,start:start.get(),end:same.checked?start.get():end.get(),hours:hours.value?Number(hours.value):null,destination:destination.get(),requiredRegions:states.map(s=>({...s})),requiredParks:selected.filter(x=>x.kind==='park').map(x=>({...x.place})),distance:distance.value===''?null:Number(distance.value),vehicle:{type:vehicle.value,rvLength:vehicle.value==='car'?null:Number(length.value)},parkType:parkType.value,tripType:tripType.value,interests:interestInputs.filter(x=>x.check.checked).map(x=>({label:x.label,pattern:x.pattern}))};
- const buildInitial=async(decisions=null)=>{let parks=await query(db().from('npt_parks').select('id,name,region,latitude,longitude,designation,official_url,metadata').in('designation',['national_park','national_park_canada']).not('latitude','is',null));
+ const buildInitial=async(decisions=null)=>{say('Checking park priorities and catalog data…');let parks=await query(db().from('npt_parks').select('id,name,region,latitude,longitude,designation,official_url,metadata').in('designation',['national_park','national_park_canada']).not('latitude','is',null));
  // State parks near the start provide options for shorter trips and explicit state-park preferences.
  const planningDistance=basics.hours!=null?basics.hours*45:basics.distance;const [lat,lon]=basics.destination?.point||basics.start.point,span=Math.min(12,planningDistance/50);
  const state=await query(db().from('npt_parks').select('id,name,region,latitude,longitude,designation,official_url,metadata').eq('designation','state_park').gte('latitude',lat-span).lte('latitude',lat+span).gte('longitude',lon-span*1.6).lte('longitude',lon+span*1.6).limit(500));
@@ -683,18 +683,25 @@ function priorityDecisionPanel(anchors,basics,proceed,back){
  const update=()=>{const strategy=strategies[choices.findIndex(x=>x.checked)];if(strategy?.type==='park'){const item=parkChoices.find(x=>sameRequiredPark(x.p,strategy.p));if(item)item.check.checked=true;}if(strategy?.type==='road'){for(const x of parkChoices)if(roadInaccessiblePark(x.p)&&!isRequired(x.p))x.check.checked=false;}};
  choices.forEach(x=>x.onchange=update);
  parkChoices.forEach(x=>x.check.onchange=()=>{const strategy=strategies[choices.findIndex(r=>r.checked)];if((strategy?.type==='park'&&sameRequiredPark(strategy.p,x.p)&&!x.check.checked)||(strategy?.type==='road'&&roadInaccessiblePark(x.p)&&x.check.checked))choices[0].checked=true;});
- const error=el('p','',{role:'alert',class:'np-warning'});
- panel.append(el('p','Unchecked parks are excluded for this proposal. A priority park is considered first; other checked parks remain candidates if they fit.',{class:'np-muted'}),error,btn('Build proposal',()=>run(async()=>{
- error.textContent='';const strategy=strategies[choices.findIndex(x=>x.checked)];const chosen=parkChoices.filter(x=>x.check.checked).map(x=>x.p);
- if(!chosen.length){error.textContent='Select at least one park.';return;}
- if(chosen.some(p=>!supported(p))){error.textContent='A selected park needs unsupported transport. Uncheck it or edit required destinations.';return;}
- if(strategy.type==='road'&&chosen.some(roadInaccessiblePark)){error.textContent='A required park needs separate transportation. Choose another strategy.';return;}
+ const error=el('p','',{role:'alert',class:'np-warning',hidden:''});
+ const progress=el('div',null,{class:'np-proposal-progress',hidden:'',role:'status','aria-live':'polite','data-np-progress':''});
+ progress.append(el('span',null,{class:'np-proposal-spinner','aria-hidden':'true'}),el('span','Evaluating selected parks…',{'data-np-progress-text':''}));
+ const showError=message=>{error.textContent=message;error.hidden=!message;};
+ panel.append(el('p','Unchecked parks are excluded for this proposal. A priority park is considered first; other checked parks remain candidates if they fit.',{class:'np-muted'}),error,progress);
+ const build=btn('Build proposal',()=>run(async()=>{
+ showError('');const strategy=strategies[choices.findIndex(x=>x.checked)];const chosen=parkChoices.filter(x=>x.check.checked).map(x=>x.p);
+ if(!chosen.length){showError('Select at least one park.');return;}
+ if(chosen.some(p=>!supported(p))){showError('A selected park needs unsupported transport. Uncheck it or edit required destinations.');return;}
+ if(strategy.type==='road'&&chosen.some(roadInaccessiblePark)){showError('A required park needs separate transportation. Choose another strategy.');return;}
  const decisions=anchors.map(p=>({p,choice:!chosen.some(q=>sameRequiredPark(p,q))?'skip':strategy.type==='park'&&!sameRequiredPark(p,strategy.p)&&!isRequired(p)&&!roadInaccessiblePark(p)?'auto':'prefer'}));
- try{await proceed(decisions);}catch(e){error.textContent=e.message||'Unable to build proposal.';}
- }),true),btn('Back',back));return panel;
+ progress.hidden=false;panel.setAttribute('aria-busy','true');build.textContent='Building proposal…';say('Evaluating selected parks and route requirements…');
+ try{await proceed(decisions);}catch(e){showError(e.message||'Unable to build proposal.');}
+ finally{progress.hidden=true;panel.removeAttribute('aria-busy');build.textContent='Build proposal';}
+ }),true);panel.append(build,btn('Back',back));return panel;
 }
 async function ferryAnchor(p){
  if(!/isle royale/i.test(p.name))return p;
+ say('Locating the mainland ferry gateway for '+p.name+'…');
  const found=await findLocations('14 Waterfront Landing, Copper Harbor, Michigan 49918');
  const hit=found.items.find(x=>/copper harbor/i.test(x.name)&&x.point[0]>47.4&&x.point[0]<47.6&&x.point[1]>-88.1&&x.point[1]<-87.7);
  if(!hit)throw Error('Copper Harbor ferry terminal could not be located. Retry or choose road-accessible destinations.');
