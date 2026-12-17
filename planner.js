@@ -52,7 +52,15 @@ function shell(title){editorResize?.disconnect();if(root){map?.remove();map=null
 function field(text,input){const l=el('label',null,{class:'np-field'});l.append(el('span',text),input);return l;}
 function input(type,value,attrs={}){const e=el('input',null,{type,...attrs});e.value=value??'';return e;}
 function select(options,value){const e=el('select');options.forEach(([v,n])=>e.append(el('option',n,{value:v})));e.value=value;return e;}
-async function json(url){const r=await fetch(url,{signal:AbortSignal.timeout(25000)});if(!r.ok)throw Error('Online map service is unavailable. Try again shortly.');return r.json();}
+const mapFailures=new Map(),mapRequests=new Map(),mapResults=new Map();
+async function json(url){
+ const host=new URL(url).hostname,now=Date.now(),cached=mapResults.get(url);
+ if(cached&&cached.until>now)return cached.data;
+ if(mapRequests.has(url))return mapRequests.get(url);
+ if((mapFailures.get(host)||0)>now)throw Error('Map service temporarily unavailable; using alternatives.');
+ const task=(async()=>{try{const r=await fetch(url,{signal:AbortSignal.timeout(9000)});if(!r.ok){if(r.status===429||r.status>=500)mapFailures.set(host,Date.now()+30000);throw Error('Online map service unavailable');}const data=await r.json();if(mapResults.size>=250)mapResults.delete(mapResults.keys().next().value);mapResults.set(url,{data,until:Date.now()+120000});return data;}catch(e){if(e.name==='TimeoutError'||e.name==='TypeError')mapFailures.set(host,Date.now()+30000);throw e;}finally{mapRequests.delete(url);}})();
+ mapRequests.set(url,task);return task;
+}
 let censusSequence=0;
 function censusAddress(term){return new Promise((resolve,reject)=>{const callback='nptAddress'+(++censusSequence),script=document.createElement('script');let timer;const clean=()=>{clearTimeout(timer);script.remove();delete window[callback];};window[callback]=data=>{clean();resolve((data.result?.addressMatches||[]).map(x=>({name:x.matchedAddress,point:[x.coordinates.y,x.coordinates.x],accuracy:'Address range match · check the pin'})));};script.onerror=()=>{clean();reject(Error('Address service unavailable'));};timer=setTimeout(()=>{clean();reject(Error('Address search timed out'));},12000);script.src='https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?benchmark=Public_AR_Current&format=jsonp&callback='+callback+'&address='+encodeURIComponent(term);document.head.append(script);});}
 async function findLocations(term){
@@ -248,7 +256,7 @@ function planRegions(groups,basics,distance,tripType,explicit=[]){
  const pool=groups.map(g=>({...g,parks:g.parks.filter(eligible).filter(p=>tripType!=='state'||p.designation==='state_park')}));
  const all=[...new Map(pool.flatMap(g=>g.parks).map(p=>[p.id||p.name,p])).values()];
  function ordered(list){const remaining=[...list],out=[];let current=start;while(remaining.length){remaining.sort((a,b)=>C.miles(current,point(a))-C.miles(current,point(b)));const p=remaining.shift();out.push(p);current=point(p);}return out;}
- function estimate(list){const route=[start,...ordered(list).map(point),end],legs=route.slice(1).map((p,i)=>C.miles(route[i],p)*1.5);return {days:list.reduce((n,p)=>n+(p.ferryPark?2:1),0)+legs.reduce((sum,d)=>sum+Math.max(0,Math.ceil(d/budget)-1),0)+1,miles:legs.reduce((n,d)=>n+d,0)};}
+ const estimateCache=new Map();function estimate(list){const key=list.map(p=>String(p.id||p.name)).sort().join('|');if(estimateCache.has(key))return estimateCache.get(key);const route=[start,...ordered(list).map(point),end],legs=route.slice(1).map((p,i)=>C.miles(route[i],p)*1.5);const result={days:list.reduce((n,p)=>n+(p.ferryPark?2:1),0)+legs.reduce((sum,d)=>sum+Math.max(0,Math.ceil(d/budget)-1),0)+1,miles:legs.reduce((n,d)=>n+d,0)};if(estimateCache.size<50000)estimateCache.set(key,result);return result;}
  const unique=list=>[...new Map(list.map(p=>[p.id||p.name,p])).values()];
  const covered=list=>pool.filter(g=>list.some(p=>parkInState(p,g.region))).length;
  const histogram=list=>[1,2,3,4,5,6].map(t=>list.filter(p=>parkPriority(p)===t).length);
@@ -497,10 +505,10 @@ async function createStop(park){
  const valid=c=>C.fit(c,model.basics.vehicle).ok&&unused(c)&&!/\b(cabins? only|inn cabins|group camp only)\b/i.test(c.name||'');
  const inside=camps.filter(c=>park.id&&c.park_id===park.id&&valid(c)&&c.metadata?.park_relationship!=='outside');
  const outside=camps.filter(c=>valid(c)&&!inside.includes(c));
- let fits=[...inside,...await mappedRoadDistances(outside,center,30)];let discovered=[];
+ let fits=inside.length?[...inside]:await mappedRoadDistances(outside,center,30);let discovered=[];
  if(!fits.length){
   try{
-   let mapped=await mappedCampgrounds(C.point(park),40);if(!mapped.length){const terms=[park.name+' campground','RV park'];for(const term of terms){try{mapped.push(...await searchMappedCampgrounds(term,center,30));}catch{}}}
+   let mapped=await mappedCampgrounds(C.point(park),40);if(!mapped.length){const terms=[park.name+' campground','RV park'];const found=await Promise.allSettled(terms.map(term=>searchMappedCampgrounds(term,center,30)));mapped.push(...found.flatMap(x=>x.status==='fulfilled'?x.value:[]));}
    discovered=mapped.filter(valid).map(c=>({...c,distance_miles:C.miles(center,C.point(c))}));
    const roadNearby=await mappedRoadDistances(discovered,C.point(park),30);
    fits=roadNearby.filter(valid);
