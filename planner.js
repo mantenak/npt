@@ -757,13 +757,11 @@ function priorityDecisionPanel(anchors,basics,proceed,back){
  finally{progress.hidden=true;panel.removeAttribute('aria-busy');build.textContent='Build proposal';}
  }),true);panel.append(build,btn('Back',back));return panel;
 }
+// Known ferry gateway: operator and NPS confirm the address; dock coordinates from Marinas.com.
 async function ferryAnchor(p){
  if(!/isle royale/i.test(p.name))return p;
- say('Locating the mainland ferry gateway for '+p.name+'…');
- const found=await findLocations('14 Waterfront Landing, Copper Harbor, Michigan 49918');
- const hit=found.items.find(x=>/copper harbor/i.test(x.name)&&x.point[0]>47.4&&x.point[0]<47.6&&x.point[1]>-88.1&&x.point[1]<-87.7);
- if(!hit)throw Error('Copper Harbor ferry terminal could not be located. Retry or choose road-accessible destinations.');
- return {...p,name:'Copper Harbor ferry gateway',latitude:hit.point[0],longitude:hit.point[1],metadata:{priority_tier:'P1'},ferryPark:p};
+ const latitude=47+28/60+14.16/3600,longitude=-(87+53/60+21.11/3600);
+ return {...p,name:'Copper Harbor ferry gateway',latitude,longitude,metadata:{...p.metadata,priority_tier:'P1',road_access:true,vehicle_access:true,gateway_address:'14 Waterfront Landing, Copper Harbor, MI 49918',gateway_source:'https://www.nps.gov/isro/planyourvisit/directions.htm',gateway_coordinate_source:'https://marinas.com/view/marina/z4cxql_Isle_Royale_Ferry_Dock_Copper_Harbor_MI_United_States'},ferryPark:p};
 }
 function statePriorityAnchors(groups,required=[]){
  const anchors=[];
