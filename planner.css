@@ -111,7 +111,7 @@
 .np-stop-list {min-width: 0}
 .np-list-grid {
   display: grid;
-  grid-template-columns: minmax(82px, 1fr) minmax(96px, 1.65fr) minmax(98px, 1fr) 54px 78px 90px 102px;
+  grid-template-columns: minmax(82px, 1fr) minmax(96px, 1.65fr) minmax(98px, 1fr) 54px 78px 90px 135px;
   align-items: center;
   gap: 8px;
   padding: 6px 9px;
@@ -170,7 +170,7 @@
     gap: 4px 7px;
   }
   .np-list-heading {display: none}
-  .np-list-stop > .np-list-grid > .np-stop-toggle {grid-column: 1 / -1; grid-row: 1; padding-right: 104px}
+  .np-list-stop > .np-list-grid > .np-stop-toggle {grid-column: 1 / -1; grid-row: 1; padding-right: 137px}
   .np-list-stop > .np-list-grid > .np-list-park {grid-column: 1 / -1; grid-row: 2}
   .np-list-stop > .np-list-grid > .np-list-park-empty {display: none}
   .np-list-stop .np-order {grid-column: 3 / -1; grid-row: 1; justify-self: end}
@@ -194,3 +194,7 @@
   .np-stop-place-actions .btn {padding-inline: 5px; font-size: .75rem}
   .np-list-grid {line-height: 1.25}
 }
+
+.np-order .np-quick-delete {color:#a12e24;border-color:#e2c1bc;background:#fff8f6;font-size:22px;font-weight:650}
+.np-order .np-quick-delete:hover:not(:disabled) {background:#f9dfda;border-color:#b54436}
+.np-order .np-quick-delete:focus-visible {outline:2px solid #a12e24;outline-offset:2px}
