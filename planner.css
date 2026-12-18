@@ -198,3 +198,19 @@
 .np-order .np-quick-delete {color:#a12e24;border-color:#e2c1bc;background:#fff8f6;font-size:22px;font-weight:650}
 .np-order .np-quick-delete:hover:not(:disabled) {background:#f9dfda;border-color:#b54436}
 .np-order .np-quick-delete:focus-visible {outline:2px solid #a12e24;outline-offset:2px}
+
+/* Recalculate in place; show the solution below the affected driving leg. */
+.np-duration-notice {display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;background:#fff7e4;border:1px solid #e1cda0;border-radius:8px;padding:8px 12px;color:#59451f;font-size:.875rem}
+.np-drive-cell .btn,.np-list-park .np-resolve-accommodation {font-size:.75rem;padding:4px 6px;min-height:27px;white-space:normal;align-self:flex-start;text-align:left}
+.np-drive-cell .np-resolve-leg,.np-list-park .np-resolve-accommodation {color:#8b2c22;border-color:#d5a39a;background:#fff}
+.np-list-park .np-resolve-accommodation {display:block;margin-top:5px}
+.np-inline-leg-fix {padding:12px 16px;background:#fff8f3;border:1px solid #e4bdb2;border-top:0;line-height:1.4}
+.np-inline-leg-fix[hidden] {display:none!important}
+.np-inline-leg-fix p {margin:6px 0;font-size:.875rem}
+.np-inline-leg-fix .np-inline {gap:6px;flex-wrap:wrap}
+.np-inline-leg-fix .btn {font-size:.8125rem;padding:6px 9px}
+.np-leg-options {display:grid;gap:8px;margin:8px 0}
+.np-leg-option {display:flex;flex-direction:column;align-items:flex-start;gap:4px;background:white;border:1px solid #d9dfd2;border-radius:7px;padding:10px}
+.np-leg-option span,.np-leg-option small {font-size:.875rem}
+.np-leg-options details .np-leg-option {margin-top:8px}
+.np-endpoint.np-list-stop-overlimit {background:#fff2ec;box-shadow:inset 4px 0 #b54436}
